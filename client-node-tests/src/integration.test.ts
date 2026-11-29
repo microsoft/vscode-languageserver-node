@@ -1590,6 +1590,67 @@ suite('Client integration', () => {
 			middleware.workspace.didDeleteFiles = undefined;
 		});
 
+		test('Did Rename Files with a folder URI without a trailing slash', async () => {
+			const feature = client.getFeature(lsclient.DidRenameFilesNotification.method);
+			isDefined(feature);
+
+			// VS Code reports folders without a trailing slash. They only match the `**/renamed-static/**/`
+			// folder glob if the folder type stashed during WillRename is used after the folder is gone.
+			const files = [{ oldUri: toWorkspaceUri('my/renamed-static/folder-without-slash'), newUri: toWorkspaceUri('my-new/renamed-static/folder-without-slash') }];
+			await fsProvider.createDirectory(files[0].oldUri);
+			// eslint-disable-next-line no-async-promise-executor
+			await new Promise<vscode.WorkspaceEdit>(async (resolve, reject) => {
+				const featureWithWillRename = feature as any as { willRename(e: vscode.FileWillRenameEvent): void };
+				featureWithWillRename.willRename({ files, waitUntil: resolve, token: tokenSource.token });
+				reject(new Error('Feature unexpectedly did not call waitUntil synchronously'));
+			});
+			await deleteTestItems(files.map((f) => f.oldUri));
+
+			await feature.send({ files });
+			await ensureNotificationReceived(
+				'rename',
+				{
+					files: [
+						{ oldUri: toWorkspaceUri('my/renamed-static/folder-without-slash').toString(), newUri: toWorkspaceUri('my-new/renamed-static/folder-without-slash').toString() },
+					],
+				},
+			);
+		});
+
+		test('Did Delete Files with a folder URI without a trailing slash', async () => {
+			const feature = client.getFeature(lsclient.DidDeleteFilesNotification.method);
+			isDefined(feature);
+
+			const registrationId = 'deleted-folders';
+			feature.register({
+				id: registrationId,
+				registerOptions: { filters: [{ scheme: fsProvider.scheme, pattern: { glob: '**/deleted-folders/**/', matches: 'folder' } }] }
+			});
+			try {
+				const files = [toWorkspaceUri('my/deleted-folders/folder-without-slash')];
+				await fsProvider.createDirectory(files[0]);
+				// eslint-disable-next-line no-async-promise-executor
+				await new Promise<vscode.WorkspaceEdit>(async (resolve, reject) => {
+					const featureWithWillDelete = feature as any as { willDelete(e: vscode.FileWillDeleteEvent): void };
+					featureWithWillDelete.willDelete({ files, waitUntil: resolve, token: tokenSource.token });
+					reject(new Error('Feature unexpectedly did not call waitUntil synchronously'));
+				});
+				await deleteTestItems(files);
+
+				await feature.send({ files });
+				await ensureNotificationReceived(
+					'delete',
+					{
+						files: [
+							{ uri: toWorkspaceUri('my/deleted-folders/folder-without-slash').toString() },
+						],
+					},
+				);
+			} finally {
+				feature.unregister(registrationId);
+			}
+		});
+
 		async function createTestItems(items: vscode.Uri[]): Promise<void> {
 			for (const item of items) {
 				if (item.path.endsWith('/')) {

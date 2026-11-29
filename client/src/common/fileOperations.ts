@@ -170,7 +170,7 @@ abstract class FileOperationFeature<I, E extends Event<I>> implements DynamicFea
 							return true;
 						}
 					} else if (filter.kind === proto.FileOperationPatternKind.folder) {
-						const fileType = await FileOperationFeature.getFileType(uri);
+						const fileType = await this.getFileType(uri);
 						if (fileType === code.FileType.Directory && filter.matcher.match(`${path}/`)) {
 							return true;
 						}
