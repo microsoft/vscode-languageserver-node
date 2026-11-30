@@ -91,6 +91,24 @@ const msgpackDecoder: FunctionContentTypeDecoder = {
 };
 
 suite('Messages', () => {
+	test('Reader disposal does not shadow a subclass isDisposed method', () => {
+		class CustomStreamMessageReader extends StreamMessageReader {
+			public isDisposed(): boolean {
+				return false;
+			}
+		}
+		const readable = new Readable({ read() {} });
+		const reader = new CustomStreamMessageReader(readable);
+		try {
+			assert.strictEqual(reader.isDisposed(), false);
+			reader.dispose();
+			assert.strictEqual(reader.isDisposed(), false);
+		} finally {
+			reader.dispose();
+			readable.destroy();
+		}
+	});
+
 	for (const disposeInCallback of [false, true]) {
 		test(`Disposing a reader cancels partial message timers${disposeInCallback ? ' from the timeout callback' : ''}`, () => {
 			const runtime = RAL();
