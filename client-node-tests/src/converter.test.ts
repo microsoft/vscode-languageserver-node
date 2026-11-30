@@ -508,6 +508,19 @@ suite('Protocol Converter', () => {
 		strictEqual(back.insertText, 'insert');
 	});
 
+	test('Completion Item - Preserve Empty Insert Text', () => {
+		const completionItem: proto.CompletionItem = {
+			label: 'item',
+			insertText: ''
+		};
+
+		const result = p2c.asCompletionItem(completionItem);
+		strictEqual(result.label, completionItem.label);
+		strictEqual(result.insertText, '');
+		const back = c2p.asCompletionItem(result);
+		strictEqual(back.insertText, '');
+	});
+
 	test('Completion Item - Snippet String', () => {
 		const completionItem: proto.CompletionItem = {
 			label: 'item',

@@ -693,7 +693,7 @@ export function createConverter(
 			} else {
 				return { text: newText, range: range, fromEdit: true };
 			}
-		} else if (item.insertText) {
+		} else if (Is.string(item.insertText)) {
 			if (insertTextFormat === ls.InsertTextFormat.Snippet) {
 				return { text: new code.SnippetString(item.insertText), fromEdit: false };
 			} else {
