@@ -15,7 +15,16 @@ export function uriToFilePath(uri: string): string | undefined {
 	// Trim the characters url.parse trimmed (C0 controls, space, U+00A0,
 	// U+FEFF) and convert backslashes, as url.parse and URL both do. URL
 	// itself does not trim U+00A0 or U+FEFF, so normalize before parsing.
-	const normalized = uri.replace(/^[\u0000-\u0020\u00a0\ufeff]+|[\u0000-\u0020\u00a0\ufeff]+$/g, '').replace(/\\/g, '/');
+	const whitespace = /[\u0000-\u0020\u00a0\ufeff]/;
+	let start = 0;
+	let end = uri.length;
+	while (start < end && whitespace.test(uri[start])) {
+		start++;
+	}
+	while (end > start && whitespace.test(uri[end - 1])) {
+		end--;
+	}
+	const normalized = uri.slice(start, end).replace(/\\/g, '/');
 	let parsed: URL;
 	try {
 		parsed = new URL(normalized);
