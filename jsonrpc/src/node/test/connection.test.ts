@@ -971,7 +971,7 @@ suite('Connection', () => {
 		assert.deepStrictEqual(calls, ['handleIncomingMessage']);
 	});
 
-	test('Message strategy writes a message before send returns', () => {
+	test('Message strategy writes a message before send returns', async () => {
 		const written: string[] = [];
 		class RecordingWriter extends hostConnection.AbstractMessageWriter implements hostConnection.MessageWriter {
 			public write(message: hostConnection.Message): Promise<void> {
@@ -998,9 +998,12 @@ suite('Connection', () => {
 		// synchronously, so nothing can be scheduled in between.
 		void client.sendNotification(notification, 1);
 		assert.deepStrictEqual(written, [notification.method]);
-		void client.sendRequest(request);
+		// The writer never answers, so dispose rejects the pending request.
+		const pending = client.sendRequest(request);
+		const rejected = assert.rejects(pending, /Pending response rejected since connection got disposed/);
 		assert.deepStrictEqual(written, [notification.method, request.method]);
 		client.dispose();
+		await rejected;
 	});
 
 	test('Message strategy fails a request when handleOutgoingMessage does not call next', async () => {
