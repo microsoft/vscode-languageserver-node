@@ -3342,6 +3342,116 @@ suite('Asynchronous initialize params', () => {
 			await client.dispose();
 		}
 	}).timeout(10000);
+
+	// Restarts the server once if it exits, then gives up.
+	function createRestartingClient(clientOptions: lsclient.LanguageClientOptions = {}): lsclient.LanguageClient {
+		let closed = 0;
+		return new lsclient.LanguageClient('initialize-params', 'Initialize params', {
+			module: serverModule,
+			transport: lsclient.TransportKind.ipc,
+		}, {
+			...clientOptions,
+			errorHandler: {
+				error: () => ({ action: lsclient.ErrorAction.Continue }),
+				closed: () => ({ action: closed++ === 0 ? lsclient.CloseAction.Restart : lsclient.CloseAction.DoNotRestart, handled: true }),
+			}
+		});
+	}
+
+	function deferred(): { promise: Promise<void>; resolve: () => void } {
+		let resolve!: () => void;
+		const promise = new Promise<void>(_resolve => resolve = _resolve);
+		return { promise, resolve };
+	}
+
+	// Kills the server while the first start still prepares the initialize params. The client
+	// restarts the server, and the preparation of the first start finishes after the restart.
+	async function finishPreparingAfterRestart(client: lsclient.LanguageClient, preparing: Promise<void>, finishPreparing: () => void): Promise<void> {
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				let firstStartSettled = false;
+				const firstStart = client.start().then(() => {
+					firstStartSettled = true;
+					throw new Error('The first start should not succeed.');
+				}, (error) => {
+					firstStartSettled = true;
+					return error;
+				});
+				await preparing;
+				const running = new Promise<void>(resolve => {
+					const listener = client.onDidChangeState(event => {
+						if (event.newState === lsclient.State.Running) {
+							listener.dispose();
+							resolve();
+						}
+					});
+				});
+				client.serverProcess?.kill();
+				await running;
+				const settledBeforePreparationFinished = firstStartSettled;
+
+				finishPreparing();
+				await delay(200);
+				// The stale start must not touch the restarted client.
+				assert.strictEqual(client.state, lsclient.State.Running);
+				// The first start does not wait for its preparation once the connection closed.
+				assert.strictEqual(settledBeforePreparationFinished, true);
+				assert.match(String(await firstStart), /closed/);
+				assert.deepStrictEqual(unhandled, []);
+			});
+		} finally {
+			showErrorMessage.restore();
+		}
+	}
+
+	test('A stale start does not stop the restarted server once its initialization options resolve', async () => {
+		const preparing = deferred();
+		const release = deferred();
+		let calls = 0;
+		const client = createRestartingClient({
+			initializationOptions: async () => {
+				const call = ++calls;
+				if (call === 1) {
+					preparing.resolve();
+					await release.promise;
+				}
+				return { call };
+			}
+		});
+		try {
+			await finishPreparingAfterRestart(client, preparing.promise, release.resolve);
+			assert.deepStrictEqual((await receivedParams(client)).initializationOptions, { call: 2 });
+			await client.stop();
+		} finally {
+			await client.dispose();
+		}
+	}).timeout(10000);
+
+	test('A stale start does not call further features or stop the restarted server once a feature resolves', async () => {
+		const preparing = deferred();
+		const release = deferred();
+		const client = createRestartingClient();
+		const asyncFeature = new FillFeature(async (params) => {
+			if (asyncFeature.calls === 1) {
+				preparing.resolve();
+				await release.promise;
+			}
+			pushFillOrder(params, 'async');
+		});
+		const laterFeature = new FillFeature((params) => pushFillOrder(params, 'later'));
+		client.registerFeatures([asyncFeature, laterFeature]);
+		try {
+			await finishPreparingAfterRestart(client, preparing.promise, release.resolve);
+			assert.strictEqual(asyncFeature.calls, 2);
+			// Only the restarted start called the later feature.
+			assert.strictEqual(laterFeature.calls, 1);
+			assert.deepStrictEqual((await receivedParams(client)).fillOrder, ['async', 'later']);
+			await client.stop();
+		} finally {
+			await client.dispose();
+		}
+	}).timeout(10000);
 });
 
 suite('Server activation', () => {

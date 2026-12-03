@@ -1470,11 +1470,11 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			rootPath: rootPath ? rootPath : null,
 			rootUri: rootPath ? this._c2p.asUri(Uri.file(rootPath)) : null,
 			capabilities: this.computeClientCapabilities(),
-			initializationOptions: Is.func(initOption) ? await initOption() : initOption,
+			initializationOptions: Is.func(initOption) ? await this.whileConnected(connection, initOption()) : initOption,
 			trace: Trace.toString(this._trace),
 			workspaceFolders: workspaceFolders
 		};
-		await this.fillInitializeParams(initParams);
+		await this.whileConnected(connection, this.fillInitializeParams(initParams));
 		if (this._clientOptions.progressOnInitialization) {
 			const token: ProgressToken = RAL().crypto.randomUUID();
 			const part: ProgressPart = new ProgressPart(connection, token);
@@ -1490,6 +1490,23 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		} else {
 			return this.doInitialize(connection, initParams);
 		}
+	}
+
+	/**
+	 * Waits for a value computed while preparing the initialize request. If the connection
+	 * closes first, the close handling already cleaned up or restarted the client. The
+	 * start then fails right away instead of continuing on the closed connection.
+	 */
+	private whileConnected<T>(connection: Connection, value: T | Thenable<T>): T | Promise<T> {
+		if (!Is.thenable(value)) {
+			return value;
+		}
+		return Promise.race([
+			Is.asPromise(value),
+			connection.closed.then((): never => {
+				throw new Error(`Connection to server got closed before initialization finished.`);
+			})
+		]);
 	}
 
 	private async doInitialize(connection: Connection, initParams: InitializeParams): Promise<InitializeResult> {
@@ -2143,6 +2160,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 	 * @param params The initialize params to fill.
 	 */
 	protected fillInitializeParams(params: InitializeParams): void | Promise<void> {
+		const connection = this._connection;
 		let pending: Promise<void> | undefined;
 		for (const feature of this._features) {
 			const fill = feature.fillInitializeParams;
@@ -2150,7 +2168,14 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 				continue;
 			}
 			if (pending !== undefined) {
-				pending = pending.then(() => fill.call(feature, params));
+				pending = pending.then(() => {
+					// The connection closed while a feature filled the params. The start
+					// already failed, so don't call the remaining features for it.
+					if (this._connection !== connection) {
+						return;
+					}
+					return fill.call(feature, params);
+				});
 			} else {
 				const result = fill.call(feature, params);
 				if (Is.thenable(result)) {
