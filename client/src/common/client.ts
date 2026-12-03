@@ -2160,8 +2160,8 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 	 * @param params The initialize params to fill.
 	 */
 	protected fillInitializeParams(params: InitializeParams): void | Promise<void> {
-		const connection = this._connection;
 		let pending: Promise<void> | undefined;
+		let closed = false;
 		for (const feature of this._features) {
 			const fill = feature.fillInitializeParams;
 			if (!Is.func(fill)) {
@@ -2171,7 +2171,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 				pending = pending.then(() => {
 					// The connection closed while a feature filled the params. The start
 					// already failed, so don't call the remaining features for it.
-					if (this._connection !== connection) {
+					if (closed) {
 						return;
 					}
 					return fill.call(feature, params);
@@ -2180,6 +2180,9 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 				const result = fill.call(feature, params);
 				if (Is.thenable(result)) {
 					pending = Is.asPromise(result);
+					// The close handling can wait for the error handler before it
+					// moves the client on, so watch the connection itself.
+					void this._connection?.closed.then(() => { closed = true; });
 				}
 			}
 		}

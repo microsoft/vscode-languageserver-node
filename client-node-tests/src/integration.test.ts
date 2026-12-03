@@ -3452,6 +3452,60 @@ suite('Asynchronous initialize params', () => {
 			await client.dispose();
 		}
 	}).timeout(10000);
+
+	test('A stale start does not call further features while the close handler is pending', async () => {
+		const preparing = deferred();
+		const release = deferred();
+		const closeHandled = deferred();
+		const client = new lsclient.LanguageClient('initialize-params', 'Initialize params', {
+			module: serverModule,
+			transport: lsclient.TransportKind.ipc,
+		}, {
+			errorHandler: {
+				error: () => ({ action: lsclient.ErrorAction.Continue }),
+				closed: async () => {
+					await closeHandled.promise;
+					return { action: lsclient.CloseAction.DoNotRestart, handled: true };
+				}
+			}
+		});
+		const asyncFeature = new FillFeature(async () => {
+			preparing.resolve();
+			await release.promise;
+		});
+		const laterFeature = new FillFeature(() => undefined);
+		client.registerFeatures([asyncFeature, laterFeature]);
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				const start = client.start();
+				await preparing.promise;
+				client.serverProcess?.kill();
+				await assert.rejects(start, /closed/);
+				// The close handler has not finished yet when the feature resolves.
+				release.resolve();
+				await delay(100);
+				assert.strictEqual(laterFeature.calls, 0);
+				const stopped = new Promise<void>(resolve => {
+					const listener = client.onDidChangeState(event => {
+						if (event.newState === lsclient.State.Stopped) {
+							listener.dispose();
+							resolve();
+						}
+					});
+				});
+				closeHandled.resolve();
+				await stopped;
+				assert.deepStrictEqual(unhandled, []);
+			});
+		} finally {
+			showErrorMessage.restore();
+			// Let the close handling finish, so dispose finds the client stopped.
+			closeHandled.resolve();
+			await delay(100);
+			await client.dispose();
+		}
+	}).timeout(10000);
 });
 
 suite('Server activation', () => {
