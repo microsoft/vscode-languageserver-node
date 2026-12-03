@@ -501,28 +501,23 @@ export interface MessageStrategy {
 
 	/**
 	 * Handles a message before it is written, for example to add a property
-	 * like a trace context to it. Messages are passed one at a time in send
-	 * order: the next one is passed when the promise returned for the previous
-	 * one settles.
+	 * like a trace context to it. The hook is called synchronously when the
+	 * message is sent, so messages keep their send order.
 	 *
 	 * Properties added at the top level of a message reach the writer
 	 * unchanged. `Message` does not declare them, so the object passed to
 	 * `next` has to be cast to `Message`.
 	 *
-	 * Messages sent before `end` is called are written before the writer is
-	 * ended. Messages not written yet when the connection is disposed are not
-	 * written, and sending them fails.
-	 *
-	 * You must call `next` exactly once before the returned promise settles.
-	 * If it is not called, the message is not written and sending it fails: a
-	 * request is rejected with `ErrorCodes.MessageWriteError` and the promise
-	 * of a notification is rejected. Any other call to `next` logs a warning
-	 * and writes nothing.
+	 * You must call `next` exactly once before the hook returns. If it is not
+	 * called, the message is not written and sending it fails: a request is
+	 * rejected with `ErrorCodes.MessageWriteError` and the promise of a
+	 * notification is rejected. Any other call to `next`, including one made
+	 * after the hook returned, logs a warning and writes nothing.
 	 *
 	 * @param message The message to send.
 	 * @param next Writes the message. Pass it the message to write.
 	 */
-	handleOutgoingMessage?(message: Message, next: (message: Message) => Promise<void>): Promise<void>;
+	handleOutgoingMessage?(message: Message, next: (message: Message) => void): void;
 }
 
 export namespace MessageStrategy {
@@ -851,59 +846,33 @@ export function createMessageConnection(messageReader: MessageReader, messageWri
 		}
 	}
 
-	let lastOutgoingMessage: Promise<void> = Promise.resolve();
 	function writeMessage(message: Message): Promise<void> {
 		const messageStrategy = options?.messageStrategy;
 		if (messageStrategy === undefined || !Is.func(messageStrategy.handleOutgoingMessage)) {
 			return messageWriter.write(message);
 		}
-		// Pass one message at a time to the hook. Otherwise a hook that awaits
-		// before calling next lets a later message reach the writer first.
-		const result = lastOutgoingMessage.then(async () => {
-			if (isDisposed()) {
-				throw new ConnectionError(ConnectionErrors.Disposed, 'Connection is disposed.');
+		let written: Promise<void> | undefined;
+		let returned = false;
+		const next = (outgoing: Message): void => {
+			if (written !== undefined || returned) {
+				logger.warn(`handleOutgoingMessage must call next exactly once before it returns.`);
+				return;
 			}
-			let written: Promise<void> | undefined;
-			let settled = false;
-			const next = (outgoing: Message): Promise<void> => {
-				if (written !== undefined || settled) {
-					logger.warn(`handleOutgoingMessage must call next exactly once before it settles.`);
-					return written ?? Promise.resolve();
-				}
-				// The connection can be disposed while the hook runs.
-				written = isDisposed()
-					? Promise.reject(new ConnectionError(ConnectionErrors.Disposed, 'Connection is disposed.'))
-					: messageWriter.write(outgoing);
-				// The rejection is reported once the hook settles. Until then the
-				// hook may not be listening, which would be an unhandled rejection.
-				written.catch(() => undefined);
-				return written;
-			};
-			let hookError: { error: unknown } | undefined;
-			try {
-				await messageStrategy.handleOutgoingMessage!(message, next);
-			} catch (error) {
-				hookError = { error };
-			} finally {
-				settled = true;
-			}
+			written = messageWriter.write(outgoing);
+		};
+		try {
+			messageStrategy.handleOutgoingMessage(message, next);
+		} catch (error) {
 			if (written === undefined) {
-				if (hookError !== undefined) {
-					throw hookError.error;
-				}
-				throw new Error(`handleOutgoingMessage did not call next, so the message was not written.`);
+				return Promise.reject(error);
 			}
-			// A hook may not return the promise of next, so a failed write has to
-			// be reported here or the request would wait forever.
-			await written;
 			// The message was written. Failing here would make handleRequest send
-			// a second response for the same request, so the hook error is logged.
-			if (hookError !== undefined) {
-				logger.error(`handleOutgoingMessage failed after the message was written: ${hookError.error}`);
-			}
-		});
-		lastOutgoingMessage = result.catch(() => undefined);
-		return result;
+			// a second response for the same request, so the error is logged.
+			logger.error(`handleOutgoingMessage failed after the message was written: ${error}`);
+		} finally {
+			returned = true;
+		}
+		return written ?? Promise.reject(new Error(`handleOutgoingMessage did not call next, so the message was not written.`));
 	}
 
 	const callback: DataCallback = (message) => {
@@ -1684,12 +1653,7 @@ export function createMessageConnection(messageReader: MessageReader, messageWri
 		onUnhandledNotification: unhandledNotificationEmitter.event,
 		onDispose: disposeEmitter.event,
 		end: () => {
-			if (options?.messageStrategy !== undefined && Is.func(options.messageStrategy.handleOutgoingMessage)) {
-				// Messages sent before end may still be in handleOutgoingMessage.
-				lastOutgoingMessage.then(() => messageWriter.end()).catch((error) => logger.error(`Ending the writer failed: ${error}`));
-			} else {
-				messageWriter.end();
-			}
+			messageWriter.end();
 		},
 		dispose: () => {
 			if (isDisposed()) {

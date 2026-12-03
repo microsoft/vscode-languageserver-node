@@ -971,40 +971,36 @@ suite('Connection', () => {
 		assert.deepStrictEqual(calls, ['handleIncomingMessage']);
 	});
 
-	test('Message strategy keeps the send order when handleOutgoingMessage awaits', async () => {
-		const didOpen = new NotificationType<number>('test/didOpen');
-		const didChange = new NotificationType<number>('test/didChange');
-		const duplexStream1 = new TestDuplex('ds1');
-		const duplexStream2 = new TestDuplex('ds2');
+	test('Message strategy writes a message before send returns', () => {
+		const written: string[] = [];
+		class RecordingWriter extends hostConnection.AbstractMessageWriter implements hostConnection.MessageWriter {
+			public write(message: hostConnection.Message): Promise<void> {
+				written.push((message as hostConnection.RequestMessage).method);
+				return Promise.resolve();
+			}
+			public end(): void {
+			}
+		}
+		const request = new RequestType0<void, void>('test/request');
+		const notification = new NotificationType<number>('test/notification');
+		const duplexStream = new TestDuplex('ds1');
 
-		const received: string[] = [];
-		const server = hostConnection.createMessageConnection(duplexStream2, duplexStream1, hostConnection.NullLogger);
-		const bothReceived = new Promise<void>((resolve) => {
-			server.onNotification((method) => {
-				received.push(method);
-				if (received.length === 2) {
-					resolve();
-				}
-			});
-		});
-		server.listen();
-
-		const client = hostConnection.createMessageConnection(duplexStream1, duplexStream2, hostConnection.NullLogger, {
+		const client = hostConnection.createMessageConnection(new hostConnection.StreamMessageReader(duplexStream), new RecordingWriter(), hostConnection.NullLogger, {
 			messageStrategy: {
-				async handleOutgoingMessage(message, next) {
-					if (hostConnection.Message.isNotification(message) && message.method === didOpen.method) {
-						await new Promise(resolve => setTimeout(resolve, 10));
-					}
-					return next(message);
+				handleOutgoingMessage(message, next) {
+					next(message);
 				}
 			}
 		});
 		client.listen();
 
-		void client.sendNotification(didOpen, 1);
-		void client.sendNotification(didChange, 2);
-		await bothReceived;
-		assert.deepStrictEqual(received, [didOpen.method, didChange.method]);
+		// Like a connection without the hook, the writer gets the message
+		// synchronously, so nothing can be scheduled in between.
+		void client.sendNotification(notification, 1);
+		assert.deepStrictEqual(written, [notification.method]);
+		void client.sendRequest(request);
+		assert.deepStrictEqual(written, [notification.method, request.method]);
+		client.dispose();
 	});
 
 	test('Message strategy fails a request when handleOutgoingMessage does not call next', async () => {
@@ -1014,7 +1010,7 @@ suite('Connection', () => {
 
 		const client = hostConnection.createMessageConnection(duplexStream1, duplexStream2, hostConnection.NullLogger, {
 			messageStrategy: {
-				async handleOutgoingMessage() {
+				handleOutgoingMessage() {
 				}
 			}
 		});
@@ -1030,7 +1026,7 @@ suite('Connection', () => {
 
 		const client = hostConnection.createMessageConnection(duplexStream1, duplexStream2, hostConnection.NullLogger, {
 			messageStrategy: {
-				async handleOutgoingMessage() {
+				handleOutgoingMessage() {
 				}
 			}
 		});
@@ -1039,37 +1035,12 @@ suite('Connection', () => {
 		await assert.rejects(client.sendNotification(type, 1));
 	});
 
-	test('Message strategy fails a request when a write fails and the hook does not return next', async () => {
-		class FailingWriter extends hostConnection.AbstractMessageWriter implements hostConnection.MessageWriter {
-			public write(): Promise<void> {
-				return Promise.reject(new Error('write failed'));
-			}
-			public end(): void {
-			}
-		}
-		const type = new RequestType0<void, void>('test/request');
-		const duplexStream = new TestDuplex('ds1');
-
-		const client = hostConnection.createMessageConnection(new hostConnection.StreamMessageReader(duplexStream), new FailingWriter(), hostConnection.NullLogger, {
-			messageStrategy: {
-				async handleOutgoingMessage(message, next) {
-					void next(message);
-				}
-			}
-		});
-		client.listen();
-
-		await assert.rejects(client.sendRequest(type), (error: ResponseError<void>) => error.code === ErrorCodes.MessageWriteError);
-	});
-
-	const failingHooks: { name: string; hook: (message: hostConnection.Message, next: (message: hostConnection.Message) => Promise<void>) => Promise<void> }[] = [
-		{ name: 'returns next', hook: (message, next) => next(message) },
-		{ name: 'awaits next', hook: async (message, next) => { await next(message); } },
-		{ name: 'does not return next', hook: async (message, next) => { void next(message); await new Promise(resolve => setTimeout(resolve, 10)); } },
-		{ name: 'throws after next', hook: async (message, next) => { void next(message); await new Promise(resolve => setTimeout(resolve, 10)); throw new Error('hook failed'); } },
+	const writingHooks: { name: string; hook: (message: hostConnection.Message, next: (message: hostConnection.Message) => void) => void }[] = [
+		{ name: 'calls next', hook: (message, next) => next(message) },
+		{ name: 'throws after next', hook: (message, next) => { next(message); throw new Error('hook failed'); } },
 	];
-	for (const { name, hook } of failingHooks) {
-		test(`Message strategy does not leave a failed write unhandled when the hook ${name}`, async () => {
+	for (const { name, hook } of writingHooks) {
+		test(`Message strategy reports a failed write when the hook ${name}`, async () => {
 			class FailingWriter extends hostConnection.AbstractMessageWriter implements hostConnection.MessageWriter {
 				public write(): Promise<void> {
 					return Promise.reject(new Error('write failed'));
@@ -1092,8 +1063,7 @@ suite('Connection', () => {
 				client.listen();
 
 				await assert.rejects(client.sendRequest(request), (error: ResponseError<void>) => error.code === ErrorCodes.MessageWriteError);
-				await assert.rejects(client.sendNotification(notification, 1));
-				client.end();
+				await assert.rejects(client.sendNotification(notification, 1), /write failed/);
 				// Unhandled rejections are reported after the microtask queue drains.
 				await new Promise(resolve => setTimeout(resolve, 20));
 				assert.deepStrictEqual(unhandled, []);
@@ -1126,10 +1096,10 @@ suite('Connection', () => {
 		const logger: hostConnection.Logger = { ...hostConnection.NullLogger, warn: (message) => warnings.push(message) };
 		const client = hostConnection.createMessageConnection(duplexStream1, duplexStream2, logger, {
 			messageStrategy: {
-				async handleOutgoingMessage(message, next) {
-					await next(message);
+				handleOutgoingMessage(message, next) {
+					next(message);
 					if (hostConnection.Message.isNotification(message) && message.method === first.method) {
-						await next(message);
+						next(message);
 					}
 				}
 			}
@@ -1143,104 +1113,68 @@ suite('Connection', () => {
 		assert.strictEqual(warnings.length, 1);
 	});
 
-	for (const failure of ['throws', 'rejects']) {
-		test(`Message strategy keeps writing after handleOutgoingMessage ${failure}`, async () => {
-			const failing = new NotificationType<number>('test/failing');
-			const after = new NotificationType<number>('test/after');
-			const duplexStream1 = new TestDuplex('ds1');
-			const duplexStream2 = new TestDuplex('ds2');
-
-			const server = hostConnection.createMessageConnection(duplexStream2, duplexStream1, hostConnection.NullLogger);
-			const received = new Promise<string>((resolve) => {
-				server.onNotification((method) => resolve(method));
-			});
-			server.listen();
-
-			const client = hostConnection.createMessageConnection(duplexStream1, duplexStream2, hostConnection.NullLogger, {
-				messageStrategy: {
-					handleOutgoingMessage(message, next) {
-						if (hostConnection.Message.isNotification(message) && message.method === failing.method) {
-							if (failure === 'throws') {
-								throw new Error('hook failed');
-							}
-							return Promise.reject(new Error('hook failed'));
-						}
-						return next(message);
-					}
-				}
-			});
-			client.listen();
-
-			await assert.rejects(client.sendNotification(failing, 1), /hook failed/);
-			await client.sendNotification(after, 2);
-			assert.strictEqual(await received, after.method);
-		});
-	}
-
-	test('Message strategy does not handle queued outgoing messages after dispose', async () => {
-		const first = new NotificationType<number>('test/first');
-		const second = new NotificationType<number>('test/second');
-		const duplexStream1 = new TestDuplex('ds1');
-		const duplexStream2 = new TestDuplex('ds2');
-
-		let release!: () => void;
-		const released = new Promise<void>((resolve) => release = resolve);
-		const handled: string[] = [];
-		const client = hostConnection.createMessageConnection(duplexStream1, duplexStream2, hostConnection.NullLogger, {
-			messageStrategy: {
-				async handleOutgoingMessage(message, next) {
-					handled.push((message as hostConnection.NotificationMessage).method);
-					await released;
-					return next(message);
-				}
-			}
-		});
-		client.listen();
-
-		const firstSent = client.sendNotification(first, 1);
-		const secondSent = client.sendNotification(second, 2);
-		await new Promise(resolve => setTimeout(resolve, 0));
-		client.dispose();
-		release();
-
-		await firstSent.catch(() => undefined);
-		await assert.rejects(secondSent, (error: hostConnection.ConnectionError) => error.code === hostConnection.ConnectionErrors.Disposed);
-		assert.deepStrictEqual(handled, [first.method]);
-	});
-
-	test('Message strategy does not write a message when the connection is disposed while the hook runs', async () => {
-		const events: string[] = [];
+	test('Message strategy does not write a message when next is called after handleOutgoingMessage returned', async () => {
+		const written: hostConnection.Message[] = [];
 		class RecordingWriter extends hostConnection.AbstractMessageWriter implements hostConnection.MessageWriter {
 			public write(message: hostConnection.Message): Promise<void> {
-				events.push(`write ${(message as hostConnection.NotificationMessage).method}`);
+				written.push(message);
 				return Promise.resolve();
 			}
 			public end(): void {
-				events.push('end');
 			}
 		}
 		const type = new NotificationType<number>('test/notification');
 		const duplexStream = new TestDuplex('ds1');
 
-		let release!: () => void;
-		const released = new Promise<void>((resolve) => release = resolve);
-		const client = hostConnection.createMessageConnection(new hostConnection.StreamMessageReader(duplexStream), new RecordingWriter(), hostConnection.NullLogger, {
+		let calledLater!: () => void;
+		const nextCalledLater = new Promise<void>(resolve => calledLater = resolve);
+		const warnings: string[] = [];
+		const logger: hostConnection.Logger = { ...hostConnection.NullLogger, warn: (message) => warnings.push(message) };
+		const client = hostConnection.createMessageConnection(new hostConnection.StreamMessageReader(duplexStream), new RecordingWriter(), logger, {
 			messageStrategy: {
-				async handleOutgoingMessage(message, next) {
-					await released;
-					return next(message);
+				handleOutgoingMessage(message, next) {
+					setTimeout(() => {
+						next(message);
+						calledLater();
+					}, 0);
 				}
 			}
 		});
 		client.listen();
 
-		const sent = client.sendNotification(type, 1);
-		await new Promise(resolve => setTimeout(resolve, 0));
-		client.dispose();
-		release();
+		await assert.rejects(client.sendNotification(type, 1), /did not call next/);
+		await nextCalledLater;
+		assert.deepStrictEqual(written, []);
+		assert.strictEqual(warnings.length, 1);
+	});
 
-		await assert.rejects(sent, (error: hostConnection.ConnectionError) => error.code === hostConnection.ConnectionErrors.Disposed);
-		assert.deepStrictEqual(events, []);
+	test('Message strategy keeps writing after handleOutgoingMessage throws', async () => {
+		const failing = new NotificationType<number>('test/failing');
+		const after = new NotificationType<number>('test/after');
+		const duplexStream1 = new TestDuplex('ds1');
+		const duplexStream2 = new TestDuplex('ds2');
+
+		const server = hostConnection.createMessageConnection(duplexStream2, duplexStream1, hostConnection.NullLogger);
+		const received = new Promise<string>((resolve) => {
+			server.onNotification((method) => resolve(method));
+		});
+		server.listen();
+
+		const client = hostConnection.createMessageConnection(duplexStream1, duplexStream2, hostConnection.NullLogger, {
+			messageStrategy: {
+				handleOutgoingMessage(message, next) {
+					if (hostConnection.Message.isNotification(message) && message.method === failing.method) {
+						throw new Error('hook failed');
+					}
+					next(message);
+				}
+			}
+		});
+		client.listen();
+
+		await assert.rejects(client.sendNotification(failing, 1), /hook failed/);
+		await client.sendNotification(after, 2);
+		assert.strictEqual(await received, after.method);
 	});
 
 	test('Message strategy sends one response when handleOutgoingMessage throws after the response is written', async () => {
@@ -1262,8 +1196,8 @@ suite('Connection', () => {
 		const logger: hostConnection.Logger = { ...hostConnection.NullLogger, error: (message) => errors.push(message) };
 		const server = hostConnection.createMessageConnection(new hostConnection.StreamMessageReader(duplexStream2), new RecordingWriter(), logger, {
 			messageStrategy: {
-				async handleOutgoingMessage(message, next) {
-					await next(message);
+				handleOutgoingMessage(message, next) {
+					next(message);
 					throw new Error('cleanup failed');
 				}
 			}
@@ -1279,37 +1213,6 @@ suite('Connection', () => {
 		assert.deepStrictEqual(written, [{ jsonrpc: '2.0', id: 0, result: 2 }]);
 		assert.strictEqual(errors.length, 1);
 		assert.ok(errors[0].includes('cleanup failed'));
-	});
-
-	test('Message strategy writes messages sent before end before ending the writer', async () => {
-		const events: string[] = [];
-		class RecordingWriter extends hostConnection.AbstractMessageWriter implements hostConnection.MessageWriter {
-			public write(message: hostConnection.Message): Promise<void> {
-				events.push(`write ${(message as hostConnection.NotificationMessage).method}`);
-				return Promise.resolve();
-			}
-			public end(): void {
-				events.push('end');
-			}
-		}
-		const type = new NotificationType<number>('test/notification');
-		const duplexStream = new TestDuplex('ds1');
-
-		const client = hostConnection.createMessageConnection(new hostConnection.StreamMessageReader(duplexStream), new RecordingWriter(), hostConnection.NullLogger, {
-			messageStrategy: {
-				async handleOutgoingMessage(message, next) {
-					await new Promise(resolve => setTimeout(resolve, 10));
-					return next(message);
-				}
-			}
-		});
-		client.listen();
-
-		const sent = client.sendNotification(type, 1);
-		client.end();
-		await sent;
-		await new Promise(resolve => setTimeout(resolve, 0));
-		assert.deepStrictEqual(events, [`write ${type.method}`, 'end']);
 	});
 
 	test('Message strategy handles responses that skip the queue', async () => {
