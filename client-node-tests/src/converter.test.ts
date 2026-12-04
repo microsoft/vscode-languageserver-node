@@ -288,6 +288,25 @@ suite('Protocol Converter', () => {
 		strictEqual(result.code.target.toString(), 'https://code.visualstudio.com/');
 	});
 
+	test('Diagnostics - Invalid help link does not discard the batch', async () => {
+		const converter = protocolConverter.createConverter(value => vscode.Uri.parse(value, true), false, false, false);
+		const range = proto.Range.create(0, 0, 0, 1);
+		const validHref = 'https://code.visualstudio.com/';
+		const diagnostics: proto.Diagnostic[] = [
+			{ range, message: 'Diagnostic with a scheme-less help link', code: 'SYSLIB1230', codeDescription: { href: 'aka.ms/GeneratedComInterfaceUsage' } },
+			{ range, message: 'Diagnostic with a valid help link', code: 99, codeDescription: { href: validHref } }
+		];
+
+		const result = await converter.asDiagnostics(diagnostics);
+		strictEqual(result.length, 2);
+		strictEqual(result[0].message, diagnostics[0].message);
+		strictEqual(result[0].code, 'SYSLIB1230');
+		const validCode = result[1].code;
+		assertComplexCode(validCode);
+		strictEqual(validCode.value, 99);
+		strictEqual(validCode.target.toString(), validHref);
+	});
+
 	test('Diagnostic - Complex Code - Deprecated', () => {
 		const start: proto.Position = { line: 1, character: 2 };
 		const end: proto.Position = { line: 8, character: 9 };
