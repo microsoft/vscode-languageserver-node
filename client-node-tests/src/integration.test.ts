@@ -1617,6 +1617,27 @@ suite('Client integration', () => {
 			);
 		});
 
+		test('Will Rename Files does not cache the file type of an unrelated path', async () => {
+			const feature = client.getFeature(lsclient.DidRenameFilesNotification.method);
+			isDefined(feature);
+
+			// The cache is only cleared when a matching DidRename is sent, so unrelated paths must not be stashed.
+			const featureWithCache = feature as any as { willRename(e: vscode.FileWillRenameEvent): void; _fsPathFileTypes: Map<string, vscode.FileType> };
+			const cacheSize = featureWithCache._fsPathFileTypes.size;
+			const files = [{ oldUri: toWorkspaceUri('my/unrelated/file.txt'), newUri: toWorkspaceUri('my-new/unrelated/file.txt') }];
+			await createTestItems(files.map((f) => f.oldUri));
+			try {
+				// eslint-disable-next-line no-async-promise-executor
+				await new Promise<vscode.WorkspaceEdit>(async (resolve, reject) => {
+					featureWithCache.willRename({ files, waitUntil: resolve, token: tokenSource.token });
+					reject(new Error('Feature unexpectedly did not call waitUntil synchronously'));
+				});
+				assert.strictEqual(featureWithCache._fsPathFileTypes.size, cacheSize);
+			} finally {
+				await deleteTestItems(files.map((f) => f.oldUri));
+			}
+		});
+
 		test('Did Delete Files with a folder URI without a trailing slash', async () => {
 			const feature = client.getFeature(lsclient.DidDeleteFilesNotification.method);
 			isDefined(feature);
