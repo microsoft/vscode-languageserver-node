@@ -228,12 +228,16 @@ abstract class NotificationFileOperationFeature<I, E extends { readonly files: R
 		// Create a copy of the event that has the files filtered to match what the
 		// server wants.
 		const filteredEvent = await this.filter(originalEvent, this._accessUri);
+		this.afterFilter();
 		if (filteredEvent.files.length) {
 			const next = async (event: E): Promise<void> => {
 				return this._client.sendNotification(this._notificationType, this._createParams(event));
 			};
 			return this.doSend(filteredEvent, next);
 		}
+	}
+
+	protected afterFilter(): void {
 	}
 
 	protected abstract doSend(event: E, next: (event: E) => Promise<void>): Promise<void>;
@@ -267,13 +271,10 @@ abstract class CachingNotificationFileOperationFeature<I, E extends { readonly f
 		this._fsPathFileTypes.clear();
 	}
 
-	public async send(originalEvent: E): Promise<void> {
-		try {
-			await super.send(originalEvent);
-		} finally {
-			// Clear after every did event, even when all files were filtered out, so a stale type can't hide a later operation on the same path.
-			this.clearFileTypeCache();
-		}
+	protected afterFilter(): void {
+		// Clear for every did event, even when all files were filtered out, so a stale type can't hide a later
+		// operation on the same path. Clear before middleware runs to keep types cached by overlapping operations.
+		this.clearFileTypeCache();
 	}
 
 	public unregister(id: string): void {

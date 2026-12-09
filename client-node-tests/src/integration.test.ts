@@ -1670,6 +1670,57 @@ suite('Client integration', () => {
 			);
 		});
 
+		test('Did Rename Files of a folder renamed while the middleware of an earlier rename is pending', async () => {
+			const feature = client.getFeature(lsclient.DidRenameFilesNotification.method);
+			isDefined(feature);
+
+			// Finishing rename A must not clear the type that rename B cached during WillRename, after its folder is gone.
+			const featureWithWillRename = feature as any as { willRename(e: vscode.FileWillRenameEvent): void };
+			const willRename = async (files: { oldUri: vscode.Uri; newUri: vscode.Uri }[]) => {
+				await fsProvider.createDirectory(files[0].oldUri);
+				// eslint-disable-next-line no-async-promise-executor
+				await new Promise<vscode.WorkspaceEdit>(async (resolve, reject) => {
+					featureWithWillRename.willRename({ files, waitUntil: resolve, token: tokenSource.token });
+					reject(new Error('Feature unexpectedly did not call waitUntil synchronously'));
+				});
+				await deleteTestItems(files.map((f) => f.oldUri));
+			};
+			const filesA = [{ oldUri: toWorkspaceUri('my/renamed-static/overlap-a'), newUri: toWorkspaceUri('my-new/renamed-static/overlap-a') }];
+			const filesB = [{ oldUri: toWorkspaceUri('my/renamed-static/overlap-b'), newUri: toWorkspaceUri('my-new/renamed-static/overlap-b') }];
+
+			let middlewareEntered!: () => void;
+			const entered = new Promise<void>((resolve) => middlewareEntered = resolve);
+			let releaseMiddleware!: () => void;
+			const released = new Promise<void>((resolve) => releaseMiddleware = resolve);
+			middleware.workspace = middleware.workspace || {};
+			middleware.workspace.didRenameFiles = async (event, next) => {
+				middlewareEntered();
+				await released;
+				return next(event);
+			};
+			try {
+				await willRename(filesA);
+				const sendA = feature.send({ files: filesA });
+				await entered;
+				await willRename(filesB);
+				releaseMiddleware();
+				await sendA;
+
+				await feature.send({ files: filesB });
+				await ensureNotificationReceived(
+					'rename',
+					{
+						files: [
+							{ oldUri: toWorkspaceUri('my/renamed-static/overlap-b').toString(), newUri: toWorkspaceUri('my-new/renamed-static/overlap-b').toString() },
+						],
+					},
+				);
+			} finally {
+				releaseMiddleware();
+				middleware.workspace.didRenameFiles = undefined;
+			}
+		});
+
 		test('Did Delete Files with a folder URI without a trailing slash', async () => {
 			const feature = client.getFeature(lsclient.DidDeleteFilesNotification.method);
 			isDefined(feature);
