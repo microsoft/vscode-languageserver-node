@@ -29,7 +29,7 @@
 		"all:publish": "git clean -xfd . && npm install && npm run symlink:publish && npm run compile:publish && npm run test:publish"
 	},
 	"dependencies": {
-		"vscode-languageserver": "11.0.1",
+		"vscode-languageserver": "11.0.2",
 		"vscode-uri": "3.1.0"
 	},
 	"devDependencies": {
