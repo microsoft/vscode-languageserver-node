@@ -1355,7 +1355,7 @@ suite('Protocol Converter', () => {
 
 	test('Code Lens and Document Link Preserve Falsy Data', () => {
 		const range = proto.Range.create(1, 2, 8, 9);
-		const values = [0, false, ''];
+		const values = [0, false, '', null];
 		deepStrictEqual(values.map(data => [
 			c2p.asCodeLens(p2c.asCodeLens(proto.CodeLens.create(range, data))).data,
 			c2p.asDocumentLink(p2c.asDocumentLink(proto.DocumentLink.create(range, undefined, data))).data,

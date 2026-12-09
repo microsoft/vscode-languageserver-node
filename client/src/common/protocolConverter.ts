@@ -1103,7 +1103,7 @@ export function createConverter(
 		}
 		const result: ProtocolCodeLens = new ProtocolCodeLens(asRange(item.range));
 		if (item.command) { result.command = asCommand(item.command); }
-		if (item.data !== undefined && item.data !== null) { result.data = item.data; }
+		if (item.data !== undefined) { result.data = item.data; }
 		return result;
 	}
 
@@ -1192,7 +1192,7 @@ export function createConverter(
 		// target must be optional in DocumentLink
 		const link = new ProtocolDocumentLink(range, target);
 		if (item.tooltip !== undefined) { link.tooltip = item.tooltip; }
-		if (item.data !== undefined && item.data !== null) { link.data = item.data; }
+		if (item.data !== undefined) { link.data = item.data; }
 		return link;
 	}
 
