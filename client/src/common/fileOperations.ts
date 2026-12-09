@@ -267,6 +267,15 @@ abstract class CachingNotificationFileOperationFeature<I, E extends { readonly f
 		this._fsPathFileTypes.clear();
 	}
 
+	public async send(originalEvent: E): Promise<void> {
+		try {
+			await super.send(originalEvent);
+		} finally {
+			// Clear after every did event, even when all files were filtered out, so a stale type can't hide a later operation on the same path.
+			this.clearFileTypeCache();
+		}
+	}
+
 	public unregister(id: string): void {
 		super.unregister(id);
 		if (this.filterSize() === 0 && this._willListener) {
@@ -324,7 +333,6 @@ export class DidRenameFilesFeature extends CachingNotificationFileOperationFeatu
 	}
 
 	protected doSend(event: code.FileRenameEvent, next: (event: code.FileRenameEvent) => Promise<void>): Promise<void> {
-		this.clearFileTypeCache();
 		const middleware = this._client.middleware.workspace;
 		return middleware?.didRenameFiles
 			? middleware.didRenameFiles(event, next)
@@ -354,7 +362,6 @@ export class DidDeleteFilesFeature extends CachingNotificationFileOperationFeatu
 	}
 
 	protected doSend(event: code.FileCreateEvent, next: (event: code.FileCreateEvent) => Promise<void>): Promise<void> {
-		this.clearFileTypeCache();
 		const middleware = this._client.middleware.workspace;
 		return middleware?.didDeleteFiles
 			? middleware.didDeleteFiles(event, next)

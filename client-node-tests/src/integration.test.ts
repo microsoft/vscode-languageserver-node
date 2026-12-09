@@ -1638,6 +1638,38 @@ suite('Client integration', () => {
 			}
 		});
 
+		test('Did Rename Files of a folder after a filtered-out file at the same path', async () => {
+			const feature = client.getFeature(lsclient.DidRenameFilesNotification.method);
+			isDefined(feature);
+
+			// As a file, this path matches the `**/renamed-static/**/` folder glob once `/` is appended but is filtered out.
+			// The cached type must not outlive that did event and hide the later rename of a folder at the same path.
+			const featureWithWillRename = feature as any as { willRename(e: vscode.FileWillRenameEvent): void };
+			const files = [{ oldUri: toWorkspaceUri('my/renamed-static/entry'), newUri: toWorkspaceUri('my-new/renamed-static/entry') }];
+			const rename = async () => {
+				// eslint-disable-next-line no-async-promise-executor
+				await new Promise<vscode.WorkspaceEdit>(async (resolve, reject) => {
+					featureWithWillRename.willRename({ files, waitUntil: resolve, token: tokenSource.token });
+					reject(new Error('Feature unexpectedly did not call waitUntil synchronously'));
+				});
+				await deleteTestItems(files.map((f) => f.oldUri));
+				await feature.send({ files });
+			};
+
+			await createTestItems(files.map((f) => f.oldUri));
+			await rename();
+			await fsProvider.createDirectory(files[0].oldUri);
+			await rename();
+			await ensureNotificationReceived(
+				'rename',
+				{
+					files: [
+						{ oldUri: toWorkspaceUri('my/renamed-static/entry').toString(), newUri: toWorkspaceUri('my-new/renamed-static/entry').toString() },
+					],
+				},
+			);
+		});
+
 		test('Did Delete Files with a folder URI without a trailing slash', async () => {
 			const feature = client.getFeature(lsclient.DidDeleteFilesNotification.method);
 			isDefined(feature);
