@@ -334,13 +334,13 @@ export function createConverter(
 		const result = new ProtocolDiagnostic(asRange(diagnostic.range), message, asDiagnosticSeverity(diagnostic.severity), diagnostic.data);
 		if (diagnostic.code !== undefined) {
 			if (typeof diagnostic.code === 'string' || typeof diagnostic.code === 'number') {
+				result.code = diagnostic.code;
 				if (ls.CodeDescription.is(diagnostic.codeDescription)) {
-					result.code = {
-						value: diagnostic.code,
-						target: asUri(diagnostic.codeDescription.href)
-					};
-				} else {
-					result.code = diagnostic.code;
+					try {
+						result.code = { value: diagnostic.code, target: asUri(diagnostic.codeDescription.href) };
+					} catch {
+						// Keep the plain diagnostic code when the optional help link cannot be converted.
+					}
 				}
 			} else if (DiagnosticCode.is(diagnostic.code)) {
 				// This is for backwards compatibility of a proposed API.
