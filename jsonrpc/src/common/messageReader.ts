@@ -178,7 +178,7 @@ export class ReadableStreamMessageReader extends AbstractMessageReader {
 	private partialMessageTimer: Disposable | undefined;
 	private _partialMessageTimeout: number;
 	private readSemaphore: Semaphore<void>;
-	#isDisposed = false;
+	private _isDisposed = false;
 
 	public constructor(readable: RAL.ReadableStream, options?: RAL.MessageBufferEncoding | MessageReaderOptions) {
 		super();
@@ -192,7 +192,7 @@ export class ReadableStreamMessageReader extends AbstractMessageReader {
 	}
 
 	public dispose(): void {
-		this.#isDisposed = true;
+		this._isDisposed = true;
 		this.clearPartialMessageTimer();
 		super.dispose();
 	}
@@ -280,7 +280,7 @@ export class ReadableStreamMessageReader extends AbstractMessageReader {
 
 	private setPartialMessageTimer(): void {
 		this.clearPartialMessageTimer();
-		if (this.#isDisposed || this._partialMessageTimeout <= 0) {
+		if (this._isDisposed || this._partialMessageTimeout <= 0) {
 			return;
 		}
 		this.partialMessageTimer = RAL().timer.setTimeout((token, timeout) => {
