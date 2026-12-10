@@ -4,8 +4,7 @@ lib/**/*.map
 lib/**/*.tsbuildInfo
 src/
 test/
-.eslintrc*
-.eslintignore
+eslint.config.*
 .mocharc*
 .gitignore
 gulpfile.js

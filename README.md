@@ -37,6 +37,43 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the repository map, focused build a
 
 ## History
 
+## 3.18.7 Protocol, 10.0.2 JSON-RPC, 12.0.0 Client and 11.0.2 Server.
+
+[Fixed issues](https://github.com/microsoft/vscode-languageserver-node/issues?q=is%3Aissue%20is%3Aclosed%20reason%3Acompleted%20milestone%3A%223.18.7%22%20sort%3Aupdated-desc) | [Merged pull requests](https://github.com/microsoft/vscode-languageserver-node/pulls?q=is%3Apr%20is%3Amerged%20milestone%3A%223.18.7%22%20sort%3Aupdated-desc)
+
+### Compatibility
+
+- Client: minimatch 11 declares support for Node.js 20 or 22 and newer, unlike minimatch 10, which also declared Node.js 18 support. The client continues to require VS Code 1.91.0 or newer.
+- No protocol requests, notifications, or responses changed. The protocol and server patch releases update their dependency pins.
+- Types 3.18.6 and text document 1.0.16 are unchanged.
+
+### Bug fixes and improvements
+
+- JSON-RPC: make repeated cancellation safe, including when a token was cancelled or disposed before it was read.
+- JSON-RPC: keep semaphore slots occupied until thenables resolve or reject.
+- Client: handle glob patterns with minimatch 11 and reject empty or comment patterns for file operations.
+
+## 3.18.6 Protocol, 10.0.1 JSON-RPC, 11.0.1 Client and 11.0.1 Server.
+
+[Fixed issues](https://github.com/microsoft/vscode-languageserver-node/issues?q=is%3Aissue%20is%3Aclosed%20reason%3Acompleted%20milestone%3A%223.18.6%22%20sort%3Aupdated-desc) | [Merged pull requests](https://github.com/microsoft/vscode-languageserver-node/pulls?q=is%3Apr%20is%3Amerged%20milestone%3A%223.18.6%22%20sort%3Aupdated-desc)
+
+### Compatibility
+
+- No protocol requests, notifications, or responses changed. The protocol package is a patch release with updated JSON-RPC and types dependencies.
+- Client: when initialization is retried through `initializationFailedHandler` or the Retry message of an `InitializeError`, `start()` now resolves or rejects with the outcome of the last attempt. For a retryable `InitializeError` without a handler, `start()` stays pending until the user answers the Retry message.
+- Client: document formatting requests now forward additional formatting options provided by VS Code to the server.
+- Type guards in the types and protocol packages now return `false` for `null`, `undefined`, and other non-object values instead of throwing.
+- Text document 1.0.16 is unchanged.
+
+### Bug fixes and improvements
+
+- Client: dispose workspace diagnostic progress handlers on all paths, skip workspace diagnostic reports that fail to convert, report the correct failed request, and reset the error counter after a successful workspace pull.
+- Client: refresh dependent notebook cell diagnostics after text changes and cancel pending change deliveries when the client stops.
+- JSON-RPC 10.0.1: `LinkedMap.delete` and `LRUCache.delete` now return `true` for existing falsy values.
+- Protocol 3.18.6: `NotebookDocumentFilter.is` accepts relative patterns.
+- Server: only track server-created work done progress reporters and ignore failed progress sends.
+- Types 3.18.6: keep existing change annotations when `WorkspaceChange` wraps a `WorkspaceEdit`.
+
 ## 3.18.5 Protocol, 10.0.0 JSON-RPC, 11.0.0 Client and 11.0.0 Server.
 
 [Fixed issues](https://github.com/microsoft/vscode-languageserver-node/issues?q=is%3Aissue%20is%3Aclosed%20reason%3Acompleted%20milestone%3A%223.18.5%22%20sort%3Aupdated-desc) | [Merged pull requests](https://github.com/microsoft/vscode-languageserver-node/pulls?q=is%3Apr%20is%3Amerged%20milestone%3A%223.18.5%22%20sort%3Aupdated-desc)
@@ -196,7 +233,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the repository map, focused build a
 - support to control the parallelism of the dispatch requests and notification. This is a breaking change since it allows notification handlers to return a promise to control this.
 - make client browser implementation consistent with the node implementation in terms of arguments. This is a breaking change since its re-ordered parameter declarations.
 - Added a `CancellationToken` to the show document middleware to make it consistent with the other middleware. This is a breaking change since it added a required parameter.
-- Using `LogOutputChannel` for the client's output and trace channel instead of the standard VSCode `OutputChannel` type. This is a breaking change for clients that pass in their own log or trace channel via the `LanguageClientOptions`. Instead of using a normal `OutputChannel` you now need to pass in a `LogOutputChannel`.
+- Using `LogOutputChannel` for the client's output and trace channel instead of the standard VSCode `OutputChannel` type. This is a breaking change for clients that pass in their own log or trace channel via the `LanguageClientOptions`. Instead of using a normal `OutputChannel` you now need to pass in a `LogOutputChannel`. See [Tracing language server traffic](./client/README.md#tracing-language-server-traffic) for the new way to enable tracing.
 - LinkedList from `jsonrpc` is not implementing Map anymore.
 - Possibility to delay open notification and ignore if close notification comes in time.
 

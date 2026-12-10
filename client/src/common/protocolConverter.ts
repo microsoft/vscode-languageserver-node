@@ -334,13 +334,13 @@ export function createConverter(
 		const result = new ProtocolDiagnostic(asRange(diagnostic.range), message, asDiagnosticSeverity(diagnostic.severity), diagnostic.data);
 		if (diagnostic.code !== undefined) {
 			if (typeof diagnostic.code === 'string' || typeof diagnostic.code === 'number') {
+				result.code = diagnostic.code;
 				if (ls.CodeDescription.is(diagnostic.codeDescription)) {
-					result.code = {
-						value: diagnostic.code,
-						target: asUri(diagnostic.codeDescription.href)
-					};
-				} else {
-					result.code = diagnostic.code;
+					try {
+						result.code = { value: diagnostic.code, target: asUri(diagnostic.codeDescription.href) };
+					} catch {
+						// Keep the plain diagnostic code when the optional help link cannot be converted.
+					}
 				}
 			} else if (DiagnosticCode.is(diagnostic.code)) {
 				// This is for backwards compatibility of a proposed API.
@@ -693,7 +693,7 @@ export function createConverter(
 			} else {
 				return { text: newText, range: range, fromEdit: true };
 			}
-		} else if (item.insertText) {
+		} else if (Is.string(item.insertText)) {
 			if (insertTextFormat === ls.InsertTextFormat.Snippet) {
 				return { text: new code.SnippetString(item.insertText), fromEdit: false };
 			} else {
@@ -1103,7 +1103,7 @@ export function createConverter(
 		}
 		const result: ProtocolCodeLens = new ProtocolCodeLens(asRange(item.range));
 		if (item.command) { result.command = asCommand(item.command); }
-		if (item.data !== undefined && item.data !== null) { result.data = item.data; }
+		if (item.data !== undefined) { result.data = item.data; }
 		return result;
 	}
 
@@ -1192,7 +1192,7 @@ export function createConverter(
 		// target must be optional in DocumentLink
 		const link = new ProtocolDocumentLink(range, target);
 		if (item.tooltip !== undefined) { link.tooltip = item.tooltip; }
-		if (item.data !== undefined && item.data !== null) { link.data = item.data; }
+		if (item.data !== undefined) { link.data = item.data; }
 		return link;
 	}
 

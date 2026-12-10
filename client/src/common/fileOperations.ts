@@ -111,7 +111,7 @@ abstract class FileOperationFeature<I, E extends Event<I>> implements DynamicFea
 		}
 		const minimatchFilter = data.registerOptions.filters.map((filter) => {
 			const matcher = new minimatch.Minimatch(filter.pattern.glob, FileOperationFeature.asMinimatchOptions(filter.pattern.options));
-			if (!matcher.makeRe()) {
+			if (matcher.set.length === 0) {
 				throw new Error(`Invalid pattern ${filter.pattern.glob}!`);
 			}
 			return { scheme: filter.scheme, matcher, kind: filter.pattern.matches };
@@ -169,9 +169,9 @@ abstract class FileOperationFeature<I, E extends Event<I>> implements DynamicFea
 						if ((fileType === code.FileType.File && filter.kind === proto.FileOperationPatternKind.file) || (fileType === code.FileType.Directory && filter.kind === proto.FileOperationPatternKind.folder)) {
 							return true;
 						}
-					} else if (filter.kind === proto.FileOperationPatternKind.folder) {
-						const fileType = await FileOperationFeature.getFileType(uri);
-						if (fileType === code.FileType.Directory && filter.matcher.match(`${path}/`)) {
+					} else if (filter.kind === proto.FileOperationPatternKind.folder && filter.matcher.match(`${path}/`)) {
+						const fileType = await this.getFileType(uri);
+						if (fileType === code.FileType.Directory) {
 							return true;
 						}
 					}
@@ -228,12 +228,16 @@ abstract class NotificationFileOperationFeature<I, E extends { readonly files: R
 		// Create a copy of the event that has the files filtered to match what the
 		// server wants.
 		const filteredEvent = await this.filter(originalEvent, this._accessUri);
+		this.afterFilter();
 		if (filteredEvent.files.length) {
 			const next = async (event: E): Promise<void> => {
 				return this._client.sendNotification(this._notificationType, this._createParams(event));
 			};
 			return this.doSend(filteredEvent, next);
 		}
+	}
+
+	protected afterFilter(): void {
 	}
 
 	protected abstract doSend(event: E, next: (event: E) => Promise<void>): Promise<void>;
@@ -265,6 +269,12 @@ abstract class CachingNotificationFileOperationFeature<I, E extends { readonly f
 
 	protected clearFileTypeCache() {
 		this._fsPathFileTypes.clear();
+	}
+
+	protected afterFilter(): void {
+		// Clear for every did event, even when all files were filtered out, so a stale type can't hide a later
+		// operation on the same path. Clear before middleware runs to keep types cached by overlapping operations.
+		this.clearFileTypeCache();
 	}
 
 	public unregister(id: string): void {
@@ -324,7 +334,6 @@ export class DidRenameFilesFeature extends CachingNotificationFileOperationFeatu
 	}
 
 	protected doSend(event: code.FileRenameEvent, next: (event: code.FileRenameEvent) => Promise<void>): Promise<void> {
-		this.clearFileTypeCache();
 		const middleware = this._client.middleware.workspace;
 		return middleware?.didRenameFiles
 			? middleware.didRenameFiles(event, next)
@@ -354,7 +363,6 @@ export class DidDeleteFilesFeature extends CachingNotificationFileOperationFeatu
 	}
 
 	protected doSend(event: code.FileCreateEvent, next: (event: code.FileCreateEvent) => Promise<void>): Promise<void> {
-		this.clearFileTypeCache();
 		const middleware = this._client.middleware.workspace;
 		return middleware?.didDeleteFiles
 			? middleware.didDeleteFiles(event, next)
