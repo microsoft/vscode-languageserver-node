@@ -1033,6 +1033,30 @@ suite('Protocol Converter', () => {
 		deepStrictEqual(protoResult.data, {'d': 'd'}); // gets default
 	});
 
+	test('Completion Result - applyKind:merge - data - non-object default supplied, item undefined', async () => {
+		const completionResult: proto.CompletionList = {
+			isIncomplete: false,
+			itemDefaults: { data: 'd' },
+			applyKind: { data: proto.ApplyKind.Merge },
+			items: [{ label: 'item' }]
+		};
+		const result = await p2c.asCompletionResult(completionResult);
+		const protoResult = await c2p.asCompletionItem(result.items[0]);
+		strictEqual(protoResult.data, 'd'); // default used as-is
+	});
+
+	test('Completion Result - applyKind:merge - data - neither supplied', async () => {
+		const completionResult: proto.CompletionList = {
+			isIncomplete: false,
+			itemDefaults: { },
+			applyKind: { data: proto.ApplyKind.Merge },
+			items: [{ label: 'item' }]
+		};
+		const result = await p2c.asCompletionResult(completionResult);
+		const protoResult = await c2p.asCompletionItem(result.items[0]);
+		strictEqual(protoResult.data, undefined);
+	});
+
 	test('Completion Result - applyKind:merge - data - both supplied, item has null fields', async () => {
 		const completionResult: proto.CompletionList = {
 			isIncomplete: false,

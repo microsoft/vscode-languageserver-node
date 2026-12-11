@@ -652,17 +652,20 @@ export function createConverter(
 
 	function applyData(item: ls.CompletionItem, defaultData: any, applyKind: ls.ApplyKind | undefined): string[] | undefined {
 		if (applyKind === ls.ApplyKind.Merge) {
+			// Without item data the default is used as-is.
+			if (item.data === undefined || item.data === null) {
+				return defaultData;
+			}
+
 			const data = {
 				...defaultData,
 			};
 
-			if (item.data) {
-				Object.entries(item.data).forEach(([key, value]) => {
-					if (value !== undefined && value !== null) {
-						data[key] = value;
-					}
-				});
-			}
+			Object.entries(item.data).forEach(([key, value]) => {
+				if (value !== undefined && value !== null) {
+					data[key] = value;
+				}
+			});
 
 			return data;
 		}
