@@ -288,6 +288,25 @@ suite('Protocol Converter', () => {
 		strictEqual(result.code.target.toString(), 'https://code.visualstudio.com/');
 	});
 
+	test('Diagnostics - Invalid help link does not discard the batch', async () => {
+		const converter = protocolConverter.createConverter(value => vscode.Uri.parse(value, true), false, false, false);
+		const range = proto.Range.create(0, 0, 0, 1);
+		const validHref = 'https://code.visualstudio.com/';
+		const diagnostics: proto.Diagnostic[] = [
+			{ range, message: 'Diagnostic with a scheme-less help link', code: 'SYSLIB1230', codeDescription: { href: 'aka.ms/GeneratedComInterfaceUsage' } },
+			{ range, message: 'Diagnostic with a valid help link', code: 99, codeDescription: { href: validHref } }
+		];
+
+		const result = await converter.asDiagnostics(diagnostics);
+		strictEqual(result.length, 2);
+		strictEqual(result[0].message, diagnostics[0].message);
+		strictEqual(result[0].code, 'SYSLIB1230');
+		const validCode = result[1].code;
+		assertComplexCode(validCode);
+		strictEqual(validCode.value, 99);
+		strictEqual(validCode.target.toString(), validHref);
+	});
+
 	test('Diagnostic - Complex Code - Deprecated', () => {
 		const start: proto.Position = { line: 1, character: 2 };
 		const end: proto.Position = { line: 8, character: 9 };
@@ -506,6 +525,19 @@ suite('Protocol Converter', () => {
 		strictEqual(result.insertText, 'insert');
 		const back = c2p.asCompletionItem(result);
 		strictEqual(back.insertText, 'insert');
+	});
+
+	test('Completion Item - Preserve Empty Insert Text', () => {
+		const completionItem: proto.CompletionItem = {
+			label: 'item',
+			insertText: ''
+		};
+
+		const result = p2c.asCompletionItem(completionItem);
+		strictEqual(result.label, completionItem.label);
+		strictEqual(result.insertText, '');
+		const back = c2p.asCompletionItem(result);
+		strictEqual(back.insertText, '');
 	});
 
 	test('Completion Item - Snippet String', () => {
@@ -1351,6 +1383,15 @@ suite('Protocol Converter', () => {
 		const codeLens: proto.CodeLens = proto.CodeLens.create(proto.Range.create(1, 2, 8, 9), 'data');
 		const result = c2p.asCodeLens(p2c.asCodeLens(codeLens));
 		strictEqual(result.data, codeLens.data);
+	});
+
+	test('Code Lens and Document Link Preserve Falsy Data', () => {
+		const range = proto.Range.create(1, 2, 8, 9);
+		const values = [0, false, '', null];
+		deepStrictEqual(values.map(data => [
+			c2p.asCodeLens(p2c.asCodeLens(proto.CodeLens.create(range, data))).data,
+			c2p.asDocumentLink(p2c.asDocumentLink(proto.DocumentLink.create(range, undefined, data))).data,
+		]), values.map(data => [data, data]));
 	});
 
 	test('WorkspaceEdit', async () => {
