@@ -3618,6 +3618,65 @@ suite('Asynchronous initialize params', () => {
 		}
 	}).timeout(10000);
 
+	test('A stale start does not initialize when the close handler resolves its options and restarts', async () => {
+		const preparing = deferred();
+		let releaseOptions!: (value: { call: number }) => void;
+		let calls = 0;
+		let closedCalls = 0;
+		const client = new lsclient.LanguageClient('initialize-params', 'Initialize params', {
+			module: serverModule,
+			transport: lsclient.TransportKind.ipc,
+		}, {
+			initializationOptions: () => {
+				const call = ++calls;
+				if (call === 1) {
+					preparing.resolve();
+					return new Promise<{ call: number }>(resolve => releaseOptions = resolve);
+				}
+				return { call };
+			},
+			errorHandler: {
+				error: () => ({ action: lsclient.ErrorAction.Continue }),
+				closed: () => {
+					// Settle the pending options from inside the close handler, before the
+					// connection's closed promise has a chance to win the race.
+					if (closedCalls++ === 0) {
+						releaseOptions({ call: 1 });
+						return { action: lsclient.CloseAction.Restart, handled: true };
+					}
+					return { action: lsclient.CloseAction.DoNotRestart, handled: true };
+				}
+			}
+		});
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				const start = client.start();
+				await preparing.promise;
+				const running = new Promise<void>(resolve => {
+					const listener = client.onDidChangeState(event => {
+						if (event.newState === lsclient.State.Running) {
+							listener.dispose();
+							resolve();
+						}
+					});
+				});
+				client.serverProcess?.kill();
+				await assert.rejects(start, /closed/);
+				await running;
+				await delay(200);
+				// The stale start must not touch the restarted client.
+				assert.strictEqual(client.state, lsclient.State.Running);
+				assert.deepStrictEqual((await receivedParams(client)).initializationOptions, { call: 2 });
+				assert.deepStrictEqual(unhandled, []);
+			});
+			await client.stop();
+		} finally {
+			showErrorMessage.restore();
+			await client.dispose();
+		}
+	}).timeout(10000);
+
 	test('A stale start does not call further features while the close handler is pending', async () => {
 		const preparing = deferred();
 		const release = deferred();

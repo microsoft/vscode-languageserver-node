@@ -1501,12 +1501,21 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		if (!Is.thenable(value)) {
 			return value;
 		}
+		const closedError = () => new Error(`Connection to server got closed before initialization finished.`);
 		return Promise.race([
 			Is.asPromise(value),
 			connection.closed.then((): never => {
-				throw new Error(`Connection to server got closed before initialization finished.`);
+				throw closedError();
 			})
-		]);
+		]).then((result) => {
+			// The close handler can settle the awaited promise itself, for example when it
+			// resolves the options. The value then wins the race although the connection
+			// is already closed, so check the flag that is set before the handler runs.
+			if (connection.isClosed) {
+				throw closedError();
+			}
+			return result;
+		});
 	}
 
 	private async doInitialize(connection: Connection, initParams: InitializeParams): Promise<InitializeResult> {
@@ -2161,7 +2170,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 	 */
 	protected fillInitializeParams(params: InitializeParams): void | Promise<void> {
 		let pending: Promise<void> | undefined;
-		let closed = false;
+		const connection = this._connection;
 		for (const feature of this._features) {
 			const fill = feature.fillInitializeParams;
 			if (!Is.func(fill)) {
@@ -2171,7 +2180,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 				pending = pending.then(() => {
 					// The connection closed while a feature filled the params. The start
 					// already failed, so don't call the remaining features for it.
-					if (closed) {
+					if (connection !== undefined && connection.isClosed) {
 						return;
 					}
 					return fill.call(feature, params);
@@ -2180,9 +2189,6 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 				const result = fill.call(feature, params);
 				if (Is.thenable(result)) {
 					pending = Is.asPromise(result);
-					// The close handling can wait for the error handler before it
-					// moves the client on, so watch the connection itself.
-					void this._connection?.closed.then(() => { closed = true; });
 				}
 			}
 		}
@@ -2518,6 +2524,13 @@ interface Connection {
 	 */
 	readonly closed: Promise<void>;
 
+	/**
+	 * Whether the connection got closed. Set synchronously when the close event fires,
+	 * before the close handler runs, so code resuming after an await can check it even
+	 * if the close handler settled the awaited promise.
+	 */
+	readonly isClosed: boolean;
+
 	listen(): void;
 
 	sendRequest<R, PR, E, RO>(type: ProtocolRequestType0<R, PR, E, RO>, token?: CancellationToken): Promise<R>;
@@ -2610,11 +2623,18 @@ function createConnection(input: MessageReader, output: MessageWriter, errorHand
 	const logger: Logger = channelProvider !== undefined ? new OutputChannelLogger(channelProvider) : new ConsoleLogger();
 	const connection = createProtocolConnection(input, output, logger, options);
 	connection.onError((data) => { errorHandler(data[0], data[1], data[2]); });
+	// Registered before the close handler, so the flag is set before the handler runs.
+	let isClosed = false;
+	connection.onClose(() => { isClosed = true; });
 	connection.onClose(closeHandler);
 	const closed = new Promise<void>(resolve => connection.onClose(() => resolve()));
 	const result: Connection = {
 
 		closed,
+
+		get isClosed(): boolean {
+			return isClosed;
+		},
 
 		listen: (): void => connection.listen(),
 
