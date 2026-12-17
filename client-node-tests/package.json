@@ -29,7 +29,7 @@
 		"all:publish": "git clean -xfd . && npm install && npm run symlink:publish && npm run compile:publish && npm run test:publish"
 	},
 	"dependencies": {
-		"vscode-languageserver": "11.0.1",
+		"vscode-languageserver": "11.0.2",
 		"vscode-uri": "3.1.0"
 	},
 	"devDependencies": {
@@ -37,7 +37,7 @@
 		"@types/vscode": "1.106.0",
 		"@vscode/test-electron": "^3.1.0",
 		"find-process": "^2.1.1",
-		"glob": "^13.0.6",
+		"glob": "^14.0.6",
 		"sinon": "^22.0.0"
 	},
 	"enabledApiProposals": []
