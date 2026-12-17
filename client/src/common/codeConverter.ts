@@ -853,7 +853,7 @@ export function createConverter(uriConverter?: URIConverter): Converter {
 		const result = proto.CodeLens.create(asRange(item.range));
 		if (item.command) { result.command = asCommand(item.command); }
 		if (item instanceof ProtocolCodeLens) {
-			if (item.data) { result.data = item.data; }
+			if (item.data !== undefined) { result.data = item.data; }
 		}
 		return result;
 	}
@@ -889,7 +889,7 @@ export function createConverter(uriConverter?: URIConverter): Converter {
 		if (item.target) { result.target = asUri(item.target); }
 		if (item.tooltip !== undefined) { result.tooltip = item.tooltip; }
 		const protocolItem = item instanceof ProtocolDocumentLink ? item as ProtocolDocumentLink : undefined;
-		if (protocolItem && protocolItem.data) {
+		if (protocolItem && protocolItem.data !== undefined) {
 			result.data = protocolItem.data;
 		}
 		return result;
