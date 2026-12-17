@@ -6,8 +6,7 @@ lib/**/*.tsbuildInfo
 src/
 test/
 bin/
-.eslintrc*
-.eslintignore
+eslint.config.*
 .mocharc*
 .gitignore
 gulpfile.js
