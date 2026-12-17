@@ -91,9 +91,12 @@ const msgpackDecoder: FunctionContentTypeDecoder = {
 };
 
 suite('Messages', () => {
-	test('Reader disposal does not shadow a subclass isDisposed method', () => {
+	test('Reader disposal does not shadow subclass disposal methods', () => {
 		class CustomStreamMessageReader extends StreamMessageReader {
 			public isDisposed(): boolean {
+				return false;
+			}
+			public _isDisposed(): boolean {
 				return false;
 			}
 		}
@@ -101,8 +104,10 @@ suite('Messages', () => {
 		const reader = new CustomStreamMessageReader(readable);
 		try {
 			assert.strictEqual(reader.isDisposed(), false);
+			assert.strictEqual(reader._isDisposed(), false);
 			reader.dispose();
 			assert.strictEqual(reader.isDisposed(), false);
+			assert.strictEqual(reader._isDisposed(), false);
 		} finally {
 			reader.dispose();
 			readable.destroy();
