@@ -6,12 +6,30 @@
 
 import * as assert from 'assert';
 import {
-	Range, Position, Hover, MarkedString, TextEdit, ColorPresentation, FoldingRange, Location, DiagnosticRelatedInformation, Diagnostic, Command,
+	integer, uinteger, Range, Position, Hover, MarkedString, TextEdit, ColorPresentation, FoldingRange, Location, DiagnosticRelatedInformation, Diagnostic, Command,
 	TextDocumentEdit, TextDocumentIdentifier, VersionedTextDocumentIdentifier, OptionalVersionedTextDocumentIdentifier, TextDocumentItem,
 	CodeActionContext, CodeLens, FormattingOptions, DocumentLink, InlineValueContext, TextDocument
 } from '../main';
 
 suite('Type guards', () => {
+	test('integer.is', () => {
+		assert.strictEqual(integer.is(1.5), false);
+		assert.strictEqual(integer.is(-0.5), false);
+		assert.strictEqual(integer.is(integer.MIN_VALUE), true);
+		assert.strictEqual(integer.is(integer.MAX_VALUE), true);
+		assert.strictEqual(integer.is(integer.MIN_VALUE - 1), false);
+		assert.strictEqual(integer.is(integer.MAX_VALUE + 1), false);
+	});
+	test('uinteger.is', () => {
+		assert.strictEqual(uinteger.is(0.5), false);
+		assert.strictEqual(uinteger.is(0), true);
+		assert.strictEqual(uinteger.is(uinteger.MAX_VALUE), true);
+		assert.strictEqual(uinteger.is(-1), false);
+		assert.strictEqual(uinteger.is(uinteger.MAX_VALUE + 1), false);
+	});
+	test('VersionedTextDocumentIdentifier.is rejects fractional versions', () => {
+		assert.strictEqual(VersionedTextDocumentIdentifier.is({ uri: 'file:///a', version: -1.5 }), false);
+	});
 	suite('Position.is', () => {
 		test('Position', () => {
 			const position: Position = {
@@ -19,6 +37,10 @@ suite('Type guards', () => {
 				character: 0
 			};
 			assert.strictEqual(Position.is(position), true);
+		});
+		test('fractional line or character', () => {
+			assert.strictEqual(Position.is({ line: 1.5, character: 0 }), false);
+			assert.strictEqual(Position.is({ line: 0, character: 0.5 }), false);
 		});
 		test('empty object', () => {
 			const position = {};
