@@ -974,8 +974,7 @@ export namespace ChangeAnnotation {
 
 export namespace ChangeAnnotationIdentifier {
 	export function is(value: any): value is ChangeAnnotationIdentifier {
-		const candidate = value as ChangeAnnotationIdentifier;
-		return Is.string(candidate);
+		return typeof value === 'string';
 	}
 }
 
@@ -1030,7 +1029,7 @@ export namespace AnnotatedTextEdit {
 
 	export function is(value: any): value is AnnotatedTextEdit {
 		const candidate: AnnotatedTextEdit = value as AnnotatedTextEdit;
-		return TextEdit.is(candidate) && (ChangeAnnotation.is(candidate.annotationId) || ChangeAnnotationIdentifier.is(candidate.annotationId));
+		return TextEdit.is(candidate) && ChangeAnnotationIdentifier.is(candidate.annotationId);
 	}
 }
 
@@ -1075,10 +1074,7 @@ export namespace TextDocumentEdit {
 		const candidate = value as TextDocumentEdit;
 		return Is.objectLiteral(candidate)
 			&& OptionalVersionedTextDocumentIdentifier.is(candidate.textDocument)
-			&& Is.typedArray(candidate.edits, edit => {
-				const isTextEdit = edit?.annotationId === undefined ? TextEdit.is(edit) : AnnotatedTextEdit.is(edit);
-				return isTextEdit || SnippetTextEdit.is(edit);
-			});
+			&& Is.typedArray(candidate.edits, edit => Is.workspaceTextEdit(edit) || SnippetTextEdit.is(edit));
 	}
 }
 
@@ -1349,7 +1345,7 @@ export namespace WorkspaceEdit {
 			return false;
 		}
 		const { changes, documentChanges, changeAnnotations } = candidate;
-		if (changes !== undefined && !Is.typedMap(changes, edits => Is.typedArray(edits, TextEdit.is))) {
+		if (changes !== undefined && !Is.typedMap(changes, edits => Is.typedArray(edits, Is.workspaceTextEdit))) {
 			return false;
 		}
 		if (changeAnnotations !== undefined && !Is.typedMap(changeAnnotations, ChangeAnnotation.is)) {
@@ -1567,8 +1563,7 @@ export namespace SnippetTextEdit {
 		return Is.objectLiteral(candidate)
 			&& Range.is(candidate.range)
 			&& StringValue.isSnippet(candidate.snippet)
-			&& (candidate.annotationId === undefined ||
-				(ChangeAnnotation.is(candidate.annotationId) || ChangeAnnotationIdentifier.is(candidate.annotationId)));
+			&& (candidate.annotationId === undefined || ChangeAnnotationIdentifier.is(candidate.annotationId));
 	}
 }
 
@@ -5059,8 +5054,16 @@ namespace Is {
 		return objectLiteral(value) && !Array.isArray(value);
 	}
 
+	export function workspaceTextEdit(value: any): value is TextEdit | AnnotatedTextEdit {
+		return Is.undefined(value?.annotationId) ? TextEdit.is(value) : AnnotatedTextEdit.is(value);
+	}
+
 	export function typedMap<T>(value: { [key: string]: T }, check: (value: T) => boolean): boolean {
-		return nonArrayObject(value) && Object.keys(value).every(key => check(value[key]));
+		if (!nonArrayObject(value)) {
+			return false;
+		}
+		const prototype = Object.getPrototypeOf(value);
+		return (prototype === null || prototype === Object.prototype) && Object.keys(value).every(key => check(value[key]));
 	}
 
 	export function typedArray<T>(value: any, check: (value: any) => boolean): value is T[] {
