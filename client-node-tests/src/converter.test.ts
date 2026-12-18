@@ -1454,6 +1454,31 @@ suite('Protocol Converter', () => {
 		strictEqual(await p2c.asWorkspaceEdit(null), undefined);
 	});
 
+	test('WorkspaceEdit validates each edit range once during conversion', async () => {
+		const textDocument = { uri: 'file:///a', version: 1 };
+		const edits = [
+			proto.TextEdit.insert(proto.Position.create(0, 0), 'plain'),
+			proto.AnnotatedTextEdit.insert(proto.Position.create(1, 0), 'annotated', 'a'),
+			{ range: proto.Range.create(2, 0, 2, 1), snippet: proto.StringValue.createSnippet('$1') }
+		];
+		const check = sinon.spy(proto.Range, 'is');
+		try {
+			await p2c.asWorkspaceEdit({ documentChanges: [{ textDocument, edits }], changeAnnotations: { a: { label: 'Rename' } } });
+			deepStrictEqual(check.args.map(([range]) => range), edits.map(edit => edit.range));
+		} finally {
+			check.restore();
+		}
+	});
+
+	test('WorkspaceEdit rejects invalid entries instead of treating them as plain edits', async () => {
+		const textDocument = { uri: 'file:///a', version: null };
+		const edit = proto.TextEdit.insert(proto.Position.create(0, 0), 'text');
+		const invalid = { ...edit, annotationId: null };
+		for (const edits of [[edit, invalid], new Array<proto.TextEdit>(1)]) {
+			await rejects(p2c.asWorkspaceEdit({ documentChanges: [{ textDocument, edits }] }), /Invalid text edit/);
+		}
+	});
+
 	test('WorkspaceEdit does not convert invalid file operations as text edits', async () => {
 		const uri = 'file:///a';
 		const edit = proto.TextEdit.insert(proto.Position.create(0, 0), 'text');

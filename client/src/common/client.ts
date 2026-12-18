@@ -24,7 +24,7 @@ import {
 	InitializedNotification, ShutdownRequest, ExitNotification, LogMessageNotification, MessageType, ShowMessageNotification,
 	ShowMessageRequest, TelemetryEventNotification, DocumentSelector, DidChangeTextDocumentNotification,
 	DidChangeWatchedFilesNotification, FileEvent, PublishDiagnosticsNotification, PublishDiagnosticsParams, ApplyWorkspaceEditRequest,
-	ApplyWorkspaceEditParams, OptionalVersionedTextDocumentIdentifier, ResourceOperationKind, FailureHandlingKind, ProgressType, ProgressToken, DiagnosticTag,
+	ApplyWorkspaceEditParams, ResourceOperationKind, FailureHandlingKind, ProgressType, ProgressToken, DiagnosticTag,
 	LSPErrorCodes, ShowDocumentRequest, ShowDocumentParams, ShowDocumentResult, WorkDoneProgress, SemanticTokensRequest,
 	SemanticTokensRangeRequest, SemanticTokensDeltaRequest, Diagnostic, ApplyWorkspaceEditResult, CancellationStrategy, InitializeError, WorkDoneProgressBegin,
 	WorkDoneProgressReport, WorkDoneProgressEnd, DidOpenTextDocumentNotification, WillSaveTextDocumentNotification, WillSaveTextDocumentWaitUntilRequest,
@@ -2364,12 +2364,11 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		Workspace.textDocuments.forEach((document) => openTextDocuments.set(document.uri.toString(), document));
 		if (workspaceEdit.documentChanges) {
 			for (const change of workspaceEdit.documentChanges) {
-				// The converter already validated the edits. Only check the document version here.
-				if (typeof change !== 'object' || change === null || !('textDocument' in change) || !Array.isArray(change.edits)) {
+				if (!p2c.isTextDocumentEditShape(change)) {
 					continue;
 				}
 				const identifier = change.textDocument;
-				if (OptionalVersionedTextDocumentIdentifier.is(identifier) && identifier.version !== null && identifier.version >= 0) {
+				if (identifier.version !== null && identifier.version >= 0) {
 					const changeUri = this._p2c.asUri(identifier.uri).toString();
 					const textDocument = openTextDocuments.get(changeUri);
 					if (textDocument && textDocument.version !== identifier.version) {

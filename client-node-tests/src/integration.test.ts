@@ -970,6 +970,16 @@ suite('Client integration', () => {
 		assert.strictEqual(client.validateWorkspaceEdit(workspaceEdit), false);
 	});
 
+	test('validateWorkspaceEdit ignores extra document versions on file operations', () => {
+		const stale = { textDocument: { uri: document.uri.toString(), version: document.version + 1 }, edits: [] };
+		const file = 'file:///a';
+		for (const operation of [proto.CreateFile.create(file), proto.RenameFile.create(file, 'file:///b'), proto.DeleteFile.create(file)]) {
+			assert.strictEqual(client.validateWorkspaceEdit({ documentChanges: [{ ...operation, ...stale }] }), true);
+		}
+		const textEdit = { ...stale, kind: 0 };
+		assert.strictEqual(client.validateWorkspaceEdit({ documentChanges: [textEdit] }), false);
+	});
+
 	test('Rename', async () => {
 		const provider = client.getFeature(lsclient.RenameRequest.method).getProvider(document);
 		isDefined(provider);
