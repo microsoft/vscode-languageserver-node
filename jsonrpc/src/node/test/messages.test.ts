@@ -11,6 +11,7 @@ import { Message, RequestMessage } from '../../common/messages';
 import { ContentEncoder, ContentDecoder, Encodings, FunctionContentTypeEncoder, FunctionContentTypeDecoder  } from '../../common/encoding';
 import { StreamMessageWriter, StreamMessageReader } from '../../node/main';
 import RIL from '../ril';
+import RAL from '../../common/ral';
 
 import { Writable, Readable } from 'stream';
 import { inherits } from 'util';
@@ -90,6 +91,66 @@ const msgpackDecoder: FunctionContentTypeDecoder = {
 };
 
 suite('Messages', () => {
+	test('Reader disposal does not shadow subclass disposal methods', () => {
+		class CustomStreamMessageReader extends StreamMessageReader {
+			public isDisposed(): boolean {
+				return false;
+			}
+			public _isDisposed(): boolean {
+				return false;
+			}
+		}
+		const readable = new Readable({ read() {} });
+		const reader = new CustomStreamMessageReader(readable);
+		try {
+			assert.strictEqual(reader.isDisposed(), false);
+			assert.strictEqual(reader._isDisposed(), false);
+			reader.dispose();
+			assert.strictEqual(reader.isDisposed(), false);
+			assert.strictEqual(reader._isDisposed(), false);
+		} finally {
+			reader.dispose();
+			readable.destroy();
+		}
+	});
+
+	for (const disposeInCallback of [false, true]) {
+		test(`Disposing a reader cancels partial message timers${disposeInCallback ? ' from the timeout callback' : ''}`, () => {
+			const runtime = RAL();
+			const timers: { fire(): void; disposed: boolean }[] = [];
+			RAL.install({
+				...runtime,
+				timer: {
+					...runtime.timer,
+					setTimeout(callback, _milliseconds, ...args) {
+						const timer = { disposed: false, fire: () => { timer.disposed = true; callback(...args); } };
+						timers.push(timer);
+						return { dispose: () => { timer.disposed = true; } };
+					}
+				}
+			});
+			const readable = new Readable({ read() {} });
+			const reader = new StreamMessageReader(readable);
+			reader.onPartialMessage(() => reader.dispose());
+			const listener = reader.listen(() => assert.fail('A partial message must not be delivered.'));
+			try {
+				readable.emit('data', Buffer.from('Content-Length: 43\r\n\r\n{'));
+				assert.strictEqual(timers.length, 1);
+				if (disposeInCallback) {
+					timers[0].fire();
+				} else {
+					reader.dispose();
+				}
+				assert.strictEqual(timers.filter(timer => !timer.disposed).length, 0, 'No timeout should remain scheduled after disposal.');
+			} finally {
+				reader.dispose();
+				listener.dispose();
+				readable.destroy();
+				RAL.install(runtime);
+			}
+		});
+	}
+
 	for (const failingWrite of [1, 2]) {
 		test(`Reports rejected ${failingWrite === 1 ? 'header' : 'body'} writes with message and error count`, async () => {
 			let writes = 0;
