@@ -365,7 +365,13 @@ export type LanguageClientOptions = {
 	 * to 'utf8' if omitted.
 	 */
 	stdioEncoding?: string;
-	initializationOptions?: any | (() => any);
+	/**
+	 * The initialization options sent to the server in the `initialize` request.
+	 * If a function is provided it is called each time the client initializes the
+	 * server. The function can return a promise to compute the options asynchronously.
+	 * If the function throws or the promise rejects, the client fails to start.
+	 */
+	initializationOptions?: any | (() => any | Promise<any>);
 	initializationFailedHandler?: InitializationFailedHandler;
 	progressOnInitialization?: boolean;
 	errorHandler?: ErrorHandler;
@@ -408,7 +414,7 @@ type ResolvedClientOptions = {
 	outputChannelName: string;
 	revealOutputChannelOn: RevealOutputChannelOn;
 	stdioEncoding: string;
-	initializationOptions?: any | (() => any);
+	initializationOptions?: any | (() => any | Promise<any>);
 	initializationFailedHandler?: InitializationFailedHandler;
 	progressOnInitialization: boolean;
 	errorHandler: ErrorHandler;
@@ -1464,11 +1470,11 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			rootPath: rootPath ? rootPath : null,
 			rootUri: rootPath ? this._c2p.asUri(Uri.file(rootPath)) : null,
 			capabilities: this.computeClientCapabilities(),
-			initializationOptions: Is.func(initOption) ? initOption() : initOption,
+			initializationOptions: Is.func(initOption) ? await this.whileConnected(connection, initOption()) : initOption,
 			trace: Trace.toString(this._trace),
 			workspaceFolders: workspaceFolders
 		};
-		this.fillInitializeParams(initParams);
+		await this.whileConnected(connection, this.fillInitializeParams(initParams));
 		if (this._clientOptions.progressOnInitialization) {
 			const token: ProgressToken = RAL().crypto.randomUUID();
 			const part: ProgressPart = new ProgressPart(connection, token);
@@ -1484,6 +1490,32 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		} else {
 			return this.doInitialize(connection, initParams);
 		}
+	}
+
+	/**
+	 * Waits for a value computed while preparing the initialize request. If the connection
+	 * closes first, the close handling already cleaned up or restarted the client. The
+	 * start then fails right away instead of continuing on the closed connection.
+	 */
+	private whileConnected<T>(connection: Connection, value: T | Thenable<T>): T | Promise<T> {
+		if (!Is.thenable(value)) {
+			return value;
+		}
+		const closedError = () => new Error(`Connection to server got closed before initialization finished.`);
+		return Promise.race([
+			Is.asPromise(value),
+			connection.closed.then((): never => {
+				throw closedError();
+			})
+		]).then((result) => {
+			// The close handler can settle the awaited promise itself, for example when it
+			// resolves the options. The value then wins the race although the connection
+			// is already closed, so check the flag that is set before the handler runs.
+			if (connection.isClosed) {
+				throw closedError();
+			}
+			return result;
+		});
 	}
 
 	private async doInitialize(connection: Connection, initParams: InitializeParams): Promise<InitializeResult> {
@@ -2128,12 +2160,39 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		this.registerFeatures(ProposedFeatures.createAll(this));
 	}
 
-	protected fillInitializeParams(params: InitializeParams): void {
+	/**
+	 * Fills the initialize params using the registered features. Features are called
+	 * in registration order. If a feature returns a promise, the remaining features
+	 * are called after it resolves and a promise is returned. Otherwise the params are
+	 * filled synchronously.
+	 *
+	 * @param params The initialize params to fill.
+	 */
+	protected fillInitializeParams(params: InitializeParams): void | Promise<void> {
+		let pending: Promise<void> | undefined;
+		const connection = this._connection;
 		for (const feature of this._features) {
-			if (Is.func(feature.fillInitializeParams)) {
-				feature.fillInitializeParams(params);
+			const fill = feature.fillInitializeParams;
+			if (!Is.func(fill)) {
+				continue;
+			}
+			if (pending !== undefined) {
+				pending = pending.then(() => {
+					// The connection closed while a feature filled the params. The start
+					// already failed, so don't call the remaining features for it.
+					if (connection !== undefined && connection.isClosed) {
+						return;
+					}
+					return fill.call(feature, params);
+				});
+			} else {
+				const result = fill.call(feature, params);
+				if (Is.thenable(result)) {
+					pending = Is.asPromise(result);
+				}
 			}
 		}
+		return pending;
 	}
 
 	private computeClientCapabilities(): ClientCapabilities {
@@ -2465,6 +2524,13 @@ interface Connection {
 	 */
 	readonly closed: Promise<void>;
 
+	/**
+	 * Whether the connection got closed. Set synchronously when the close event fires,
+	 * before the close handler runs, so code resuming after an await can check it even
+	 * if the close handler settled the awaited promise.
+	 */
+	readonly isClosed: boolean;
+
 	listen(): void;
 
 	sendRequest<R, PR, E, RO>(type: ProtocolRequestType0<R, PR, E, RO>, token?: CancellationToken): Promise<R>;
@@ -2557,11 +2623,18 @@ function createConnection(input: MessageReader, output: MessageWriter, errorHand
 	const logger: Logger = channelProvider !== undefined ? new OutputChannelLogger(channelProvider) : new ConsoleLogger();
 	const connection = createProtocolConnection(input, output, logger, options);
 	connection.onError((data) => { errorHandler(data[0], data[1], data[2]); });
+	// Registered before the close handler, so the flag is set before the handler runs.
+	let isClosed = false;
+	connection.onClose(() => { isClosed = true; });
 	connection.onClose(closeHandler);
 	const closed = new Promise<void>(resolve => connection.onClose(() => resolve()));
 	const result: Connection = {
 
 		closed,
+
+		get isClosed(): boolean {
+			return isClosed;
+		},
 
 		listen: (): void => connection.listen(),
 
