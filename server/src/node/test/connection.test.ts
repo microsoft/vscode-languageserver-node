@@ -10,7 +10,7 @@ import { Duplex } from 'stream';
 import {
 	InitializeParams, InitializeRequest, InitializeResult, createConnection, DidChangeConfigurationNotification,
 	DidChangeConfigurationParams, Connection, DeclarationRequest, DeclarationParams, ProgressToken, WorkDoneProgress,
-	LocationLink, WorkDoneProgressReporter, NotificationType0
+	LocationLink, WorkDoneProgressReporter, NotificationType0, NotificationType
 } from '../main';
 
 class TestStream extends Duplex {
@@ -96,6 +96,15 @@ suite('Connection Tests', () => {
 		const message = clientOutput.writes.join('');
 		assert.ok(message.includes('"method":"test/ping"'), 'Notification was sent');
 		assert.ok(!message.includes('"params"'), 'Notification does not contain parameters');
+	});
+
+	test('Ensure notifications with an explicit undefined parameter send params', async () => {
+		const notification = new NotificationType<void>('test/ping');
+		await clientConnection.sendNotification(notification, undefined);
+
+		const message = clientOutput.writes.join('');
+		assert.ok(message.includes('"method":"test/ping"'), 'Notification was sent');
+		assert.ok(message.includes('"params":[null]'), 'Notification contains the explicit parameter');
 	});
 
 	test('Ensure work done converted', (done) => {
