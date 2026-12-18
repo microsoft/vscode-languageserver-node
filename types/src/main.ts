@@ -1075,7 +1075,7 @@ export namespace TextDocumentEdit {
 		const candidate = value as TextDocumentEdit;
 		return Is.objectLiteral(candidate)
 			&& OptionalVersionedTextDocumentIdentifier.is(candidate.textDocument)
-			&& Array.isArray(candidate.edits);
+			&& Is.typedArray(candidate.edits, edit => TextEdit.is(edit) || SnippetTextEdit.is(edit));
 	}
 }
 
@@ -1358,7 +1358,7 @@ export namespace WorkspaceEdit {
 			if (!Is.nonArrayObject(change)) {
 				return false;
 			}
-			if ('kind' in change) {
+			if ('kind' in change && Is.string(change.kind)) {
 				return CreateFile.is(change) || RenameFile.is(change) || DeleteFile.is(change);
 			}
 			return TextDocumentEdit.is(change);
@@ -5064,6 +5064,14 @@ namespace Is {
 	}
 
 	export function typedArray<T>(value: any, check: (value: any) => boolean): value is T[] {
-		return Array.isArray(value) && (<any[]>value).every(check);
+		if (!Array.isArray(value)) {
+			return false;
+		}
+		for (let i = 0; i < value.length; i++) {
+			if (!(i in value) || !check(value[i])) {
+				return false;
+			}
+		}
+		return true;
 	}
 }

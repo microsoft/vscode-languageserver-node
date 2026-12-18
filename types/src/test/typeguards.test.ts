@@ -208,6 +208,7 @@ suite('Type guards', () => {
 	suite('WorkspaceEdit.is', () => {
 		const uri = 'file:///a';
 		const edit = TextEdit.insert(Position.create(0, 0), 'text');
+		const textDocument = { uri, version: null };
 
 		test('requires changes or documentChanges and validates both when present', () => {
 			assert.strictEqual(WorkspaceEdit.is({}), false);
@@ -231,11 +232,29 @@ suite('Type guards', () => {
 			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [null] }), false);
 			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [{ kind: 'unknown', uri }] }), false);
 		});
+		test('rejects sparse edit arrays', () => {
+			assert.strictEqual(WorkspaceEdit.is({ changes: { [uri]: new Array(1) } }), false);
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: new Array(1) }), false);
+		});
+		test('validates entries without calling an overridden every', () => {
+			const invalid = Object.assign([null], { every: false });
+			assert.strictEqual(WorkspaceEdit.is({ changes: { [uri]: invalid } }), false);
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: invalid }), false);
+		});
+		test('accepts text document edits with a non-string kind', () => {
+			const documentEdit = { textDocument, edits: [edit], kind: 0 };
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [documentEdit] }), true);
+		});
+		test('validates nested text edits and snippet edits', () => {
+			const snippet = { range: edit.range, snippet: { kind: 'snippet', value: '$1' } };
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [{ textDocument, edits: [edit, snippet] }] }), true);
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [{ textDocument, edits: [edit, null] }] }), false);
+		});
 		test('accepts mixed document changes and rejects invalid file options', () => {
 			const create = { kind: 'create', uri };
 			const rename = { kind: 'rename', oldUri: uri, newUri: 'file:///b' };
 			const del = { kind: 'delete', uri: rename.newUri };
-			const documentEdit = { textDocument: { uri, version: null }, edits: [edit] };
+			const documentEdit = { textDocument, edits: [edit] };
 			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [create, documentEdit, rename, del] }), true);
 			for (const operation of [create, rename, del]) {
 				assert.strictEqual(WorkspaceEdit.is({ documentChanges: [{ ...operation, options: null }] }), false);
