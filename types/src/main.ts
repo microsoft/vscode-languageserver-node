@@ -37,7 +37,7 @@ export namespace integer {
 	export const MIN_VALUE = -2147483648;
 	export const MAX_VALUE = 2147483647;
 	export function is(value: any): value is integer {
-		return typeof value === 'number' && MIN_VALUE <= value && value <= MAX_VALUE;
+		return Number.isInteger(value) && MIN_VALUE <= value && value <= MAX_VALUE;
 	}
 }
 
@@ -50,7 +50,7 @@ export namespace uinteger {
 	export const MIN_VALUE = 0;
 	export const MAX_VALUE = 2147483647;
 	export function is(value: any): value is uinteger {
-		return typeof value === 'number' && MIN_VALUE <= value && value <= MAX_VALUE;
+		return Number.isInteger(value) && MIN_VALUE <= value && value <= MAX_VALUE;
 	}
 }
 
@@ -155,7 +155,7 @@ export namespace Position {
 	 */
 	export function is(value: any): value is Position {
 		const candidate = value as Position;
-		return Is.objectLiteral(candidate) && Is.uinteger(candidate.line) && Is.uinteger(candidate.character);
+		return Is.objectLiteral(candidate) && uinteger.is(candidate.line) && uinteger.is(candidate.character);
 	}
 }
 
@@ -204,7 +204,7 @@ export namespace Range {
 	 */
 	export function create(startLine: uinteger, startCharacter: uinteger, endLine: uinteger, endCharacter: uinteger): Range;
 	export function create(one: Position | uinteger, two: Position | uinteger, three?: uinteger, four?: uinteger): Range {
-		if (Is.uinteger(one) && Is.uinteger(two) && Is.uinteger(three) && Is.uinteger(four)) {
+		if (uinteger.is(one) && uinteger.is(two) && uinteger.is(three) && uinteger.is(four)) {
 			return { start: Position.create(one, two), end: Position.create(three, four) };
 		} else if (Position.is(one) && Position.is(two)) {
 			return { start: one, end: two };
@@ -559,9 +559,9 @@ export namespace FoldingRange {
 	 */
 	export function is(value: any): value is FoldingRange {
 		const candidate = value as FoldingRange;
-		return Is.objectLiteral(candidate) && Is.uinteger(candidate.startLine) && Is.uinteger(candidate.endLine)
-			&& (Is.undefined(candidate.startCharacter) || Is.uinteger(candidate.startCharacter))
-			&& (Is.undefined(candidate.endCharacter) || Is.uinteger(candidate.endCharacter))
+		return Is.objectLiteral(candidate) && uinteger.is(candidate.startLine) && uinteger.is(candidate.endLine)
+			&& (Is.undefined(candidate.startCharacter) || uinteger.is(candidate.startCharacter))
+			&& (Is.undefined(candidate.endCharacter) || uinteger.is(candidate.endCharacter))
 			&& (Is.undefined(candidate.kind) || Is.string(candidate.kind));
 	}
 }
@@ -782,7 +782,7 @@ export namespace Diagnostic {
 			&& Range.is(candidate.range)
 			&& (Is.string(candidate.message) || MarkupContent.is(candidate.message))
 			&& (Is.number(candidate.severity) || Is.undefined(candidate.severity))
-			&& (Is.integer(candidate.code) || Is.string(candidate.code) || Is.undefined(candidate.code))
+			&& (integer.is(candidate.code) || Is.string(candidate.code) || Is.undefined(candidate.code))
 			&& (Is.undefined(candidate.codeDescription) || (Is.string(candidate.codeDescription?.href)))
 			&& (Is.string(candidate.source) || Is.undefined(candidate.source))
 			&& (Is.undefined(candidate.relatedInformation) || Is.typedArray<DiagnosticRelatedInformation>(candidate.relatedInformation, DiagnosticRelatedInformation.is));
@@ -1871,7 +1871,7 @@ export namespace VersionedTextDocumentIdentifier {
 	 */
 	export function is(value: any): value is VersionedTextDocumentIdentifier {
 		const candidate = value as VersionedTextDocumentIdentifier;
-		return Is.objectLiteral(candidate) && Is.string(candidate.uri) && Is.integer(candidate.version);
+		return Is.objectLiteral(candidate) && Is.string(candidate.uri) && integer.is(candidate.version);
 	}
 }
 
@@ -1908,7 +1908,7 @@ export namespace OptionalVersionedTextDocumentIdentifier {
 	 */
 	export function is(value: any): value is OptionalVersionedTextDocumentIdentifier {
 		const candidate = value as OptionalVersionedTextDocumentIdentifier;
-		return Is.objectLiteral(candidate) && Is.string(candidate.uri) && (candidate.version === null || Is.integer(candidate.version));
+		return Is.objectLiteral(candidate) && Is.string(candidate.uri) && (candidate.version === null || integer.is(candidate.version));
 	}
 }
 
@@ -2040,7 +2040,7 @@ export namespace TextDocumentItem {
 	 */
 	export function is(value: any): value is TextDocumentItem {
 		const candidate = value as TextDocumentItem;
-		return Is.objectLiteral(candidate) && Is.string(candidate.uri) && Is.string(candidate.languageId) && Is.integer(candidate.version) && Is.string(candidate.text);
+		return Is.objectLiteral(candidate) && Is.string(candidate.uri) && Is.string(candidate.languageId) && integer.is(candidate.version) && Is.string(candidate.text);
 	}
 }
 
@@ -3806,7 +3806,7 @@ export namespace FormattingOptions {
 	 */
 	export function is(value: any): value is FormattingOptions {
 		const candidate = value as FormattingOptions;
-		return Is.objectLiteral(candidate) && Is.uinteger(candidate.tabSize) && Is.boolean(candidate.insertSpaces);
+		return Is.objectLiteral(candidate) && uinteger.is(candidate.tabSize) && Is.boolean(candidate.insertSpaces);
 	}
 }
 
@@ -4810,7 +4810,7 @@ export namespace TextDocument {
 	 */
 	export function is(value: any): value is TextDocument {
 		const candidate = value as TextDocument;
-		return Is.objectLiteral(candidate) && Is.string(candidate.uri) && (Is.undefined(candidate.languageId) || Is.string(candidate.languageId)) && Is.uinteger(candidate.lineCount)
+		return Is.objectLiteral(candidate) && Is.string(candidate.uri) && (Is.undefined(candidate.languageId) || Is.string(candidate.languageId)) && uinteger.is(candidate.lineCount)
 			&& Is.func(candidate.getText) && Is.func(candidate.positionAt) && Is.func(candidate.offsetAt) ? true : false;
 	}
 
@@ -5038,14 +5038,6 @@ namespace Is {
 
 	export function numberRange(value: any, min: number, max: number): value is number {
 		return toString.call(value) === '[object Number]' && min <= value && value <= max;
-	}
-
-	export function integer(value: any): value is integer {
-		return toString.call(value) === '[object Number]' && -2147483648 <= value && value <= 2147483647;
-	}
-
-	export function uinteger(value: any): value is uinteger {
-		return toString.call(value) === '[object Number]' && 0 <= value && value <= 2147483647;
 	}
 
 	export function func(value: any): value is Function {
