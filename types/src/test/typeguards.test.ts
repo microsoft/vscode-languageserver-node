@@ -7,7 +7,7 @@
 import * as assert from 'assert';
 import {
 	Range, Position, Hover, MarkedString, TextEdit, ColorPresentation, FoldingRange, Location, DiagnosticRelatedInformation, Diagnostic, Command,
-	TextDocumentEdit, TextDocumentIdentifier, VersionedTextDocumentIdentifier, OptionalVersionedTextDocumentIdentifier, TextDocumentItem,
+	WorkspaceEdit, TextDocumentEdit, TextDocumentIdentifier, VersionedTextDocumentIdentifier, OptionalVersionedTextDocumentIdentifier, TextDocumentItem,
 	CodeActionContext, CodeLens, FormattingOptions, DocumentLink, InlineValueContext, TextDocument
 } from '../main';
 
@@ -205,6 +205,43 @@ suite('Type guards', () => {
 			assert.strictEqual(TextEdit.is(edit), false);
 		});
 	});
+	suite('WorkspaceEdit.is', () => {
+		const uri = 'file:///a';
+		const edit = TextEdit.insert(Position.create(0, 0), 'text');
+
+		test('requires changes or documentChanges and validates both when present', () => {
+			assert.strictEqual(WorkspaceEdit.is({}), false);
+			assert.strictEqual(WorkspaceEdit.is({ changes: {} }), true);
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [] }), true);
+			assert.strictEqual(WorkspaceEdit.is({ changes: 42, documentChanges: [] }), false);
+			assert.strictEqual(WorkspaceEdit.is({ changes: {}, documentChanges: [null] }), false);
+		});
+		test('rejects malformed changes and text edits', () => {
+			assert.strictEqual(WorkspaceEdit.is({ changes: 42 }), false);
+			assert.strictEqual(WorkspaceEdit.is({ changes: null }), false);
+			assert.strictEqual(WorkspaceEdit.is({ changes: [] }), false);
+			assert.strictEqual(WorkspaceEdit.is({ changes: { [uri]: edit } }), false);
+			assert.strictEqual(WorkspaceEdit.is({ changes: { [uri]: [edit, { newText: 'missing range' }] } }), false);
+		});
+		test('rejects non-array documentChanges', () => {
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: {} }), false);
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: null }), false);
+		});
+		test('rejects malformed document changes', () => {
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [null] }), false);
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [{ kind: 'unknown', uri }] }), false);
+		});
+		test('accepts mixed document changes and rejects invalid file options', () => {
+			const create = { kind: 'create', uri };
+			const rename = { kind: 'rename', oldUri: uri, newUri: 'file:///b' };
+			const del = { kind: 'delete', uri: rename.newUri };
+			const documentEdit = { textDocument: { uri, version: null }, edits: [edit] };
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [create, documentEdit, rename, del] }), true);
+			for (const operation of [create, rename, del]) {
+				assert.strictEqual(WorkspaceEdit.is({ documentChanges: [{ ...operation, options: null }] }), false);
+			}
+		});
+	});
 	suite('ColorPresentation.is', () => {
 		test('with textEdit', () => {
 			const presentation = ColorPresentation.create('red', TextEdit.insert(Position.create(0, 0), 'red'));
@@ -217,6 +254,7 @@ suite('Type guards', () => {
 			['DiagnosticRelatedInformation', DiagnosticRelatedInformation.is, DiagnosticRelatedInformation.create(Location.create('file:///a', range), 'message')],
 			['Diagnostic', Diagnostic.is, Diagnostic.create(range, 'message')],
 			['Command', Command.is, Command.create('title', 'command')],
+			['WorkspaceEdit', WorkspaceEdit.is, { changes: { 'file:///a': [TextEdit.del(range)] } }],
 			['TextDocumentEdit', TextDocumentEdit.is, TextDocumentEdit.create(OptionalVersionedTextDocumentIdentifier.create('file:///a', null), [])],
 			['TextDocumentIdentifier', TextDocumentIdentifier.is, TextDocumentIdentifier.create('file:///a')],
 			['VersionedTextDocumentIdentifier', VersionedTextDocumentIdentifier.is, VersionedTextDocumentIdentifier.create('file:///a', 1)],
