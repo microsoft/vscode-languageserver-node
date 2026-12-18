@@ -300,7 +300,10 @@ suite('Type guards', () => {
 				}
 				assert.strictEqual(TextDocumentEdit.is({ textDocument, edits: [{ ...entry, annotationId: 'a' }] }), true);
 			}
-			assert.strictEqual(WorkspaceEdit.is({ changes: { [uri]: [{ ...edit, annotationId: { label: 'Rename' } }] } }), false);
+		});
+		test('ignores extra annotation IDs on plain changes', () => {
+			const plainEdit = { ...edit, annotationId: { label: 'Rename' } };
+			assert.strictEqual(WorkspaceEdit.is({ changes: { [uri]: [plainEdit] } }), true);
 		});
 		test('accepts mixed document changes and rejects invalid file options', () => {
 			const create = { kind: 'create', uri };

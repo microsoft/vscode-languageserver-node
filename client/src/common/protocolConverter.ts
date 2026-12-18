@@ -1147,13 +1147,14 @@ export function createConverter(
 		if (item.documentChanges) {
 			const documentChanges = item.documentChanges;
 			await async.forEach(documentChanges, (change) => {
+				const hasStringKind = typeof change === 'object' && change !== null && 'kind' in change && Is.string(change.kind);
 				if (ls.CreateFile.is(change)) {
 					result.createFile(_uriConverter(change.uri), change.options, asMetadata(change.annotationId));
 				} else if (ls.RenameFile.is(change)) {
 					result.renameFile(_uriConverter(change.oldUri), _uriConverter(change.newUri), change.options, asMetadata(change.annotationId));
 				} else if (ls.DeleteFile.is(change)) {
 					result.deleteFile(_uriConverter(change.uri), change.options, asMetadata(change.annotationId));
-				} else if (ls.TextDocumentEdit.is(change)) {
+				} else if (!hasStringKind && ls.TextDocumentEdit.is(change)) {
 					const uri = _uriConverter(change.textDocument.uri);
 					const edits: [code.TextEdit | code.SnippetTextEdit, code.WorkspaceEditEntryMetadata | undefined][] = [];
 					for (const edit of change.edits) {

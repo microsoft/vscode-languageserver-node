@@ -14,7 +14,7 @@ declare module 'vscode' {
 	}
 }
 
-import { strictEqual, deepEqual, ok, deepStrictEqual } from 'assert';
+import { strictEqual, deepEqual, ok, deepStrictEqual, rejects } from 'assert';
 import * as sinon from 'sinon';
 
 import * as proto from 'vscode-languageclient';
@@ -1440,6 +1440,19 @@ suite('Protocol Converter', () => {
 
 		strictEqual(await p2c.asWorkspaceEdit(undefined), undefined);
 		strictEqual(await p2c.asWorkspaceEdit(null), undefined);
+	});
+
+	test('WorkspaceEdit does not convert invalid file operations as text edits', async () => {
+		const uri = 'file:///a';
+		const edit = proto.TextEdit.insert(proto.Position.create(0, 0), 'text');
+		const documentEdit = proto.TextDocumentEdit.create({ uri, version: null }, [edit]);
+		for (const operation of [proto.CreateFile.create(uri), proto.RenameFile.create(uri, 'file:///b'), proto.DeleteFile.create(uri)]) {
+			const change = { ...documentEdit, ...operation, options: null };
+			await rejects(p2c.asWorkspaceEdit({ documentChanges: [change] }), /Unknown workspace edit change received/);
+		}
+		const nonOperation = { ...documentEdit, kind: 0 };
+		const result = await p2c.asWorkspaceEdit({ documentChanges: [nonOperation] });
+		strictEqual(result.get(vscode.Uri.parse(uri))[0].newText, edit.newText);
 	});
 
 	test('Uri Rewrite', () => {

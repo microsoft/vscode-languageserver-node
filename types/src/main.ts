@@ -1074,7 +1074,10 @@ export namespace TextDocumentEdit {
 		const candidate = value as TextDocumentEdit;
 		return Is.objectLiteral(candidate)
 			&& OptionalVersionedTextDocumentIdentifier.is(candidate.textDocument)
-			&& Is.typedArray(candidate.edits, edit => Is.workspaceTextEdit(edit) || SnippetTextEdit.is(edit));
+			&& Is.typedArray(candidate.edits, edit => {
+				const isTextEdit = edit?.annotationId === undefined ? TextEdit.is(edit) : AnnotatedTextEdit.is(edit);
+				return isTextEdit || SnippetTextEdit.is(edit);
+			});
 	}
 }
 
@@ -1345,7 +1348,7 @@ export namespace WorkspaceEdit {
 			return false;
 		}
 		const { changes, documentChanges, changeAnnotations } = candidate;
-		if (changes !== undefined && !Is.typedMap(changes, edits => Is.typedArray(edits, Is.workspaceTextEdit))) {
+		if (changes !== undefined && !Is.typedMap(changes, edits => Is.typedArray(edits, TextEdit.is))) {
 			return false;
 		}
 		if (changeAnnotations !== undefined && !Is.typedMap(changeAnnotations, ChangeAnnotation.is)) {
@@ -5054,16 +5057,12 @@ namespace Is {
 		return objectLiteral(value) && !Array.isArray(value);
 	}
 
-	export function workspaceTextEdit(value: any): value is TextEdit | AnnotatedTextEdit {
-		return Is.undefined(value?.annotationId) ? TextEdit.is(value) : AnnotatedTextEdit.is(value);
-	}
-
 	export function typedMap<T>(value: { [key: string]: T }, check: (value: T) => boolean): boolean {
 		if (!nonArrayObject(value)) {
 			return false;
 		}
 		const prototype = Object.getPrototypeOf(value);
-		return (prototype === null || prototype === Object.prototype) && Object.keys(value).every(key => check(value[key]));
+		return (prototype === null || Object.getPrototypeOf(prototype) === null) && Object.keys(value).every(key => check(value[key]));
 	}
 
 	export function typedArray<T>(value: any, check: (value: any) => boolean): value is T[] {
