@@ -960,6 +960,28 @@ suite('Client integration', () => {
 		assert.ok(middlewareCalled);
 	});
 
+	test('validateWorkspaceEdit checks document versions without reading individual edits', () => {
+		const edits: proto.TextEdit[] = [];
+		Object.defineProperty(edits, 0, { get: () => assert.fail('Unexpected edit access during version check') });
+		const textDocument = { uri: document.uri.toString(), version: document.version };
+		const workspaceEdit = { documentChanges: [{ textDocument, edits }] };
+		assert.strictEqual(client.validateWorkspaceEdit(workspaceEdit), true);
+		textDocument.version++;
+		assert.strictEqual(client.validateWorkspaceEdit(workspaceEdit), false);
+	});
+
+	test('validateWorkspaceEdit ignores extra document versions on file operations', () => {
+		const stale = { textDocument: { uri: document.uri.toString(), version: document.version + 1 }, edits: [] };
+		const file = 'file:///a';
+		for (const operation of [proto.CreateFile.create(file), proto.RenameFile.create(file, 'file:///b'), proto.DeleteFile.create(file)]) {
+			assert.strictEqual(client.validateWorkspaceEdit({ documentChanges: [{ ...operation, ...stale }] }), true);
+		}
+		for (const kind of [0, 'text']) {
+			const textEdit = { ...stale, kind };
+			assert.strictEqual(client.validateWorkspaceEdit({ documentChanges: [textEdit] }), false);
+		}
+	});
+
 	test('Rename', async () => {
 		const provider = client.getFeature(lsclient.RenameRequest.method).getProvider(document);
 		isDefined(provider);

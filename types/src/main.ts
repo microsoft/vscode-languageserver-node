@@ -974,8 +974,7 @@ export namespace ChangeAnnotation {
 
 export namespace ChangeAnnotationIdentifier {
 	export function is(value: any): value is ChangeAnnotationIdentifier {
-		const candidate = value as ChangeAnnotationIdentifier;
-		return Is.string(candidate);
+		return typeof value === 'string';
 	}
 }
 
@@ -1030,7 +1029,7 @@ export namespace AnnotatedTextEdit {
 
 	export function is(value: any): value is AnnotatedTextEdit {
 		const candidate: AnnotatedTextEdit = value as AnnotatedTextEdit;
-		return TextEdit.is(candidate) && (ChangeAnnotation.is(candidate.annotationId) || ChangeAnnotationIdentifier.is(candidate.annotationId));
+		return TextEdit.is(candidate) && ChangeAnnotationIdentifier.is(candidate.annotationId);
 	}
 }
 
@@ -1075,7 +1074,10 @@ export namespace TextDocumentEdit {
 		const candidate = value as TextDocumentEdit;
 		return Is.objectLiteral(candidate)
 			&& OptionalVersionedTextDocumentIdentifier.is(candidate.textDocument)
-			&& Array.isArray(candidate.edits);
+			&& Is.typedArray(candidate.edits, edit => {
+				const isTextEdit = edit?.annotationId === undefined ? TextEdit.is(edit) : AnnotatedTextEdit.is(edit);
+				return isTextEdit || SnippetTextEdit.is(edit);
+			});
 	}
 }
 
@@ -1148,9 +1150,11 @@ export namespace CreateFile {
 
 	export function is(value: any): value is CreateFile {
 		const candidate: CreateFile = value;
-		return candidate && candidate.kind === 'create' && Is.string(candidate.uri) && (
+		return Is.nonArrayObject(candidate) && candidate.kind === 'create' && Is.string(candidate.uri) && (
 			candidate.options === undefined ||
-			((candidate.options.overwrite === undefined || Is.boolean(candidate.options.overwrite)) && (candidate.options.ignoreIfExists === undefined || Is.boolean(candidate.options.ignoreIfExists)))
+			(Is.nonArrayObject(candidate.options)
+				&& (candidate.options.overwrite === undefined || Is.boolean(candidate.options.overwrite))
+				&& (candidate.options.ignoreIfExists === undefined || Is.boolean(candidate.options.ignoreIfExists)))
 		) && (
 			candidate.annotationId === undefined || ChangeAnnotationIdentifier.is(candidate.annotationId)
 		);
@@ -1215,9 +1219,11 @@ export namespace RenameFile {
 
 	export function is(value: any): value is RenameFile {
 		const candidate: RenameFile = value;
-		return candidate && candidate.kind === 'rename' && Is.string(candidate.oldUri) && Is.string(candidate.newUri) && (
+		return Is.nonArrayObject(candidate) && candidate.kind === 'rename' && Is.string(candidate.oldUri) && Is.string(candidate.newUri) && (
 			candidate.options === undefined ||
-			((candidate.options.overwrite === undefined || Is.boolean(candidate.options.overwrite)) && (candidate.options.ignoreIfExists === undefined || Is.boolean(candidate.options.ignoreIfExists)))
+			(Is.nonArrayObject(candidate.options)
+				&& (candidate.options.overwrite === undefined || Is.boolean(candidate.options.overwrite))
+				&& (candidate.options.ignoreIfExists === undefined || Is.boolean(candidate.options.ignoreIfExists)))
 		) && (
 			candidate.annotationId === undefined || ChangeAnnotationIdentifier.is(candidate.annotationId)
 		);
@@ -1276,9 +1282,11 @@ export namespace DeleteFile {
 
 	export function is(value: any): value is DeleteFile {
 		const candidate: DeleteFile = value;
-		return candidate && candidate.kind === 'delete' && Is.string(candidate.uri) && (
+		return Is.nonArrayObject(candidate) && candidate.kind === 'delete' && Is.string(candidate.uri) && (
 			candidate.options === undefined ||
-			((candidate.options.recursive === undefined || Is.boolean(candidate.options.recursive)) && (candidate.options.ignoreIfNotExists === undefined || Is.boolean(candidate.options.ignoreIfNotExists)))
+			(Is.nonArrayObject(candidate.options)
+				&& (candidate.options.recursive === undefined || Is.boolean(candidate.options.recursive))
+				&& (candidate.options.ignoreIfNotExists === undefined || Is.boolean(candidate.options.ignoreIfNotExists)))
 		) && (
 			candidate.annotationId === undefined || ChangeAnnotationIdentifier.is(candidate.annotationId)
 		);
@@ -1336,15 +1344,35 @@ export interface WorkspaceEdit {
 export namespace WorkspaceEdit {
 	export function is(value: any): value is WorkspaceEdit {
 		const candidate: WorkspaceEdit = value;
-		return candidate &&
-			(candidate.changes !== undefined || candidate.documentChanges !== undefined) &&
-			(candidate.documentChanges === undefined || candidate.documentChanges.every((change) => {
-				if (Is.string((change as ResourceOperation).kind)) {
-					return CreateFile.is(change) || RenameFile.is(change) || DeleteFile.is(change);
-				} else {
+		if (!Is.nonArrayObject(candidate)) {
+			return false;
+		}
+		const { changes, documentChanges, changeAnnotations } = candidate;
+		if (changes !== undefined && !Is.typedMap(changes, edits => Is.typedArray(edits, TextEdit.is))) {
+			return false;
+		}
+		if (changeAnnotations !== undefined && !Is.typedMap(changeAnnotations, ChangeAnnotation.is)) {
+			return false;
+		}
+		if (documentChanges === undefined) {
+			return changes !== undefined;
+		}
+		return Is.typedArray(documentChanges, (change) => {
+			if (!Is.nonArrayObject(change)) {
+				return false;
+			}
+			const kind = 'kind' in change ? change.kind : undefined;
+			switch (kind) {
+				case 'create':
+					return CreateFile.is(change);
+				case 'rename':
+					return RenameFile.is(change);
+				case 'delete':
+					return DeleteFile.is(change);
+				default:
 					return TextDocumentEdit.is(change);
-				}
-			}));
+			}
+		});
 	}
 }
 
@@ -1545,8 +1573,7 @@ export namespace SnippetTextEdit {
 		return Is.objectLiteral(candidate)
 			&& Range.is(candidate.range)
 			&& StringValue.isSnippet(candidate.snippet)
-			&& (candidate.annotationId === undefined ||
-				(ChangeAnnotation.is(candidate.annotationId) || ChangeAnnotationIdentifier.is(candidate.annotationId)));
+			&& (candidate.annotationId === undefined || ChangeAnnotationIdentifier.is(candidate.annotationId));
 	}
 }
 
@@ -5033,7 +5060,27 @@ namespace Is {
 		return value !== null && typeof value === 'object';
 	}
 
+	export function nonArrayObject(value: any): value is object {
+		return objectLiteral(value) && !Array.isArray(value);
+	}
+
+	export function typedMap<T>(value: { [key: string]: T }, check: (value: T) => boolean): boolean {
+		if (!nonArrayObject(value)) {
+			return false;
+		}
+		const prototype = Object.getPrototypeOf(value);
+		return (prototype === null || Object.getPrototypeOf(prototype) === null) && Object.keys(value).every(key => check(value[key]));
+	}
+
 	export function typedArray<T>(value: any, check: (value: any) => boolean): value is T[] {
-		return Array.isArray(value) && (<any[]>value).every(check);
+		if (!Array.isArray(value)) {
+			return false;
+		}
+		for (let i = 0; i < value.length; i++) {
+			if (!(i in value) || !check(value[i])) {
+				return false;
+			}
+		}
+		return true;
 	}
 }

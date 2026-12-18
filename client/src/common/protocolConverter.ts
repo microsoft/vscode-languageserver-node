@@ -278,6 +278,17 @@ namespace CodeBlock {
 	}
 }
 
+// Check only the envelope. The converter validates individual edits as it converts them.
+export function isTextDocumentEditShape(change: unknown): change is { textDocument: ls.OptionalVersionedTextDocumentIdentifier; edits: unknown[] } {
+	if (typeof change !== 'object' || change === null || Array.isArray(change)) {
+		return false;
+	}
+	const kind = 'kind' in change ? change.kind : undefined;
+	return kind !== ls.ResourceOperationKind.Create && kind !== ls.ResourceOperationKind.Rename && kind !== ls.ResourceOperationKind.Delete
+		&& 'textDocument' in change && ls.OptionalVersionedTextDocumentIdentifier.is(change.textDocument)
+		&& 'edits' in change && Array.isArray(change.edits);
+}
+
 export function createConverter(
 	uriConverter: URIConverter | undefined,
 	trustMarkdown: boolean | { readonly enabledCommands: readonly string[] },
@@ -1153,16 +1164,21 @@ export function createConverter(
 					result.renameFile(_uriConverter(change.oldUri), _uriConverter(change.newUri), change.options, asMetadata(change.annotationId));
 				} else if (ls.DeleteFile.is(change)) {
 					result.deleteFile(_uriConverter(change.uri), change.options, asMetadata(change.annotationId));
-				} else if (ls.TextDocumentEdit.is(change)) {
+				} else if (isTextDocumentEditShape(change)) {
 					const uri = _uriConverter(change.textDocument.uri);
 					const edits: [code.TextEdit | code.SnippetTextEdit, code.WorkspaceEditEntryMetadata | undefined][] = [];
-					for (const edit of change.edits) {
-						if (ls.AnnotatedTextEdit.is(edit)) {
+					for (let i = 0; i < change.edits.length; i++) {
+						const edit = change.edits[i];
+						const isObject = typeof edit === 'object' && edit !== null;
+						const hasAnnotation = isObject && 'annotationId' in edit && edit.annotationId !== undefined;
+						if (hasAnnotation && ls.AnnotatedTextEdit.is(edit)) {
 							edits.push([new code.TextEdit(asRange(edit.range), edit.newText), asMetadata(edit.annotationId)]);
-						} else if (ls.SnippetTextEdit.is(edit)) {
+						} else if (isObject && 'snippet' in edit && ls.SnippetTextEdit.is(edit)) {
 							edits.push([new code.SnippetTextEdit(asRange(edit.range), new code.SnippetString(edit.snippet.value)), asMetadata(edit.annotationId)]);
-						} else {
+						} else if (!hasAnnotation && ls.TextEdit.is(edit)) {
 							edits.push([new code.TextEdit(asRange(edit.range), edit.newText), undefined]);
+						} else {
+							throw new Error(`Invalid text edit at index ${i} for ${change.textDocument.uri}`);
 						}
 					}
 					result.set(uri, edits);

@@ -325,18 +325,11 @@ export async function forEach<P>(items: ReadonlyArray<P>, func: (item: P) => voi
 	}
 	// Convert the first batch sync on the same frame.
 	let index = runBatch(0);
-	while (index !== -1) {
-		if (token !== undefined && token.isCancellationRequested) {
+	while (index !== -1 && !token?.isCancellationRequested) {
+		await new Promise<void>(resolve => RAL().timer.setImmediate(resolve));
+		if (token?.isCancellationRequested) {
 			break;
 		}
-		index = await new Promise((resolve) => {
-			RAL().timer.setImmediate(() => {
-				if (token !== undefined && token.isCancellationRequested) {
-					resolve(-1);
-				} else {
-					resolve(runBatch(index));
-				}
-			});
-		});
+		index = runBatch(index);
 	}
 }
