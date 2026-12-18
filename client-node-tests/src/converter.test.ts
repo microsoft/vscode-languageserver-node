@@ -163,6 +163,18 @@ suite('Async Array', () => {
 		strictEqual(yielded, ranges.length);
 		strictEqual(sum, 55);
 	}).timeout(5000);
+
+	test('forEach rejects with the original error after yielding', async () => {
+		const error = new Error('Conversion failed');
+		let yielded = false;
+		const result = async.forEach([1, 2], () => {
+			if (yielded) {
+				throw error;
+			}
+			clock.tick(2);
+		}, undefined, { yieldAfter: 2, yieldCallback: () => { yielded = true; } });
+		await rejects(result, reason => reason === error);
+	});
 });
 
 suite('Protocol Converter', () => {
