@@ -246,6 +246,13 @@ suite('Type guards', () => {
 			assert.strictEqual(WorkspaceEdit.is({ changes: { [uri]: edit } }), false);
 			assert.strictEqual(WorkspaceEdit.is({ changes: { [uri]: [edit, { newText: 'missing range' }] } }), false);
 		});
+		test('validates the change annotation map and its entries', () => {
+			assert.strictEqual(WorkspaceEdit.is({ changes: {}, changeAnnotations: null }), false);
+			assert.strictEqual(WorkspaceEdit.is({ changes: {}, changeAnnotations: [] }), false);
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [], changeAnnotations: { a: null } }), false);
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [], changeAnnotations: { a: { label: 42 } } }), false);
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [], changeAnnotations: { a: { label: 'Rename' } } }), true);
+		});
 		test('rejects non-array documentChanges', () => {
 			assert.strictEqual(WorkspaceEdit.is({ documentChanges: {} }), false);
 			assert.strictEqual(WorkspaceEdit.is({ documentChanges: null }), false);
@@ -271,6 +278,13 @@ suite('Type guards', () => {
 			const snippet = { range: edit.range, snippet: { kind: 'snippet', value: '$1' } };
 			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [{ textDocument, edits: [edit, snippet] }] }), true);
 			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [{ textDocument, edits: [edit, null] }] }), false);
+		});
+		test('validates annotation IDs on document edits', () => {
+			const invalid = { ...edit, annotationId: null };
+			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [{ textDocument, edits: [invalid] }] }), false);
+			const annotated = { ...edit, annotationId: 'a' };
+			const snippet = { range: edit.range, snippet: { kind: 'snippet', value: '$1' }, annotationId: 'a' };
+			assert.strictEqual(TextDocumentEdit.is({ textDocument, edits: [annotated, snippet] }), true);
 		});
 		test('accepts mixed document changes and rejects invalid file options', () => {
 			const create = { kind: 'create', uri };

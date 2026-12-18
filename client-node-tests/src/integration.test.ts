@@ -960,6 +960,16 @@ suite('Client integration', () => {
 		assert.ok(middlewareCalled);
 	});
 
+	test('validateWorkspaceEdit checks document versions without reading individual edits', () => {
+		const edits: proto.TextEdit[] = [];
+		Object.defineProperty(edits, 0, { get: () => assert.fail('Unexpected edit access during version check') });
+		const textDocument = { uri: document.uri.toString(), version: document.version };
+		const workspaceEdit = { documentChanges: [{ textDocument, edits }] };
+		assert.strictEqual(client.validateWorkspaceEdit(workspaceEdit), true);
+		textDocument.version++;
+		assert.strictEqual(client.validateWorkspaceEdit(workspaceEdit), false);
+	});
+
 	test('Rename', async () => {
 		const provider = client.getFeature(lsclient.RenameRequest.method).getProvider(document);
 		isDefined(provider);

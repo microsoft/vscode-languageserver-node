@@ -1075,7 +1075,10 @@ export namespace TextDocumentEdit {
 		const candidate = value as TextDocumentEdit;
 		return Is.objectLiteral(candidate)
 			&& OptionalVersionedTextDocumentIdentifier.is(candidate.textDocument)
-			&& Is.typedArray(candidate.edits, edit => TextEdit.is(edit) || SnippetTextEdit.is(edit));
+			&& Is.typedArray(candidate.edits, edit => {
+				const isTextEdit = edit?.annotationId === undefined ? TextEdit.is(edit) : AnnotatedTextEdit.is(edit);
+				return isTextEdit || SnippetTextEdit.is(edit);
+			});
 	}
 }
 
@@ -1345,11 +1348,12 @@ export namespace WorkspaceEdit {
 		if (!Is.nonArrayObject(candidate)) {
 			return false;
 		}
-		const { changes, documentChanges } = candidate;
-		if (changes !== undefined) {
-			if (!Is.nonArrayObject(changes) || !Object.keys(changes).every(uri => Is.typedArray(changes[uri], TextEdit.is))) {
-				return false;
-			}
+		const { changes, documentChanges, changeAnnotations } = candidate;
+		if (changes !== undefined && !Is.typedMap(changes, edits => Is.typedArray(edits, TextEdit.is))) {
+			return false;
+		}
+		if (changeAnnotations !== undefined && !Is.typedMap(changeAnnotations, ChangeAnnotation.is)) {
+			return false;
 		}
 		if (documentChanges === undefined) {
 			return changes !== undefined;
@@ -5053,6 +5057,10 @@ namespace Is {
 
 	export function nonArrayObject(value: any): value is object {
 		return objectLiteral(value) && !Array.isArray(value);
+	}
+
+	export function typedMap<T>(value: { [key: string]: T }, check: (value: T) => boolean): boolean {
+		return nonArrayObject(value) && Object.keys(value).every(key => check(value[key]));
 	}
 
 	export function typedArray<T>(value: any, check: (value: any) => boolean): value is T[] {
