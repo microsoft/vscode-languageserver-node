@@ -1487,9 +1487,11 @@ suite('Protocol Converter', () => {
 			const change = { ...documentEdit, ...operation, options: null };
 			await rejects(p2c.asWorkspaceEdit({ documentChanges: [change] }), /Unknown workspace edit change received/);
 		}
-		const nonOperation = { ...documentEdit, kind: 0 };
-		const result = await p2c.asWorkspaceEdit({ documentChanges: [nonOperation] });
-		strictEqual(result.get(vscode.Uri.parse(uri))[0].newText, edit.newText);
+		for (const kind of [0, 'text']) {
+			const nonOperation = { ...documentEdit, kind };
+			const result = await p2c.asWorkspaceEdit({ documentChanges: [nonOperation] });
+			strictEqual(result.get(vscode.Uri.parse(uri))[0].newText, edit.newText);
+		}
 	});
 
 	test('Uri Rewrite', () => {

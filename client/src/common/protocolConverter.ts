@@ -280,8 +280,11 @@ namespace CodeBlock {
 
 // Check only the envelope. The converter validates individual edits as it converts them.
 export function isTextDocumentEditShape(change: unknown): change is { textDocument: ls.OptionalVersionedTextDocumentIdentifier; edits: unknown[] } {
-	return typeof change === 'object' && change !== null && !Array.isArray(change)
-		&& !('kind' in change && Is.string(change.kind))
+	if (typeof change !== 'object' || change === null || Array.isArray(change)) {
+		return false;
+	}
+	const kind = 'kind' in change ? change.kind : undefined;
+	return kind !== ls.ResourceOperationKind.Create && kind !== ls.ResourceOperationKind.Rename && kind !== ls.ResourceOperationKind.Delete
 		&& 'textDocument' in change && ls.OptionalVersionedTextDocumentIdentifier.is(change.textDocument)
 		&& 'edits' in change && Array.isArray(change.edits);
 }

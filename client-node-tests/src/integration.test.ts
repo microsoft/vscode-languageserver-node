@@ -976,8 +976,10 @@ suite('Client integration', () => {
 		for (const operation of [proto.CreateFile.create(file), proto.RenameFile.create(file, 'file:///b'), proto.DeleteFile.create(file)]) {
 			assert.strictEqual(client.validateWorkspaceEdit({ documentChanges: [{ ...operation, ...stale }] }), true);
 		}
-		const textEdit = { ...stale, kind: 0 };
-		assert.strictEqual(client.validateWorkspaceEdit({ documentChanges: [textEdit] }), false);
+		for (const kind of [0, 'text']) {
+			const textEdit = { ...stale, kind };
+			assert.strictEqual(client.validateWorkspaceEdit({ documentChanges: [textEdit] }), false);
+		}
 	});
 
 	test('Rename', async () => {

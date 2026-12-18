@@ -1361,10 +1361,17 @@ export namespace WorkspaceEdit {
 			if (!Is.nonArrayObject(change)) {
 				return false;
 			}
-			if ('kind' in change && Is.string(change.kind)) {
-				return CreateFile.is(change) || RenameFile.is(change) || DeleteFile.is(change);
+			const kind = 'kind' in change ? change.kind : undefined;
+			switch (kind) {
+				case 'create':
+					return CreateFile.is(change);
+				case 'rename':
+					return RenameFile.is(change);
+				case 'delete':
+					return DeleteFile.is(change);
+				default:
+					return TextDocumentEdit.is(change);
 			}
-			return TextDocumentEdit.is(change);
 		});
 	}
 }

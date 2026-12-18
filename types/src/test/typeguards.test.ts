@@ -282,9 +282,11 @@ suite('Type guards', () => {
 			assert.strictEqual(WorkspaceEdit.is({ changes: { [uri]: invalid } }), false);
 			assert.strictEqual(WorkspaceEdit.is({ documentChanges: invalid }), false);
 		});
-		test('accepts text document edits with a non-string kind', () => {
-			const documentEdit = { textDocument, edits: [edit], kind: 0 };
-			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [documentEdit] }), true);
+		test('accepts text document edits with an unrelated kind', () => {
+			for (const kind of [0, 'text']) {
+				const documentEdit = { textDocument, edits: [edit], kind };
+				assert.strictEqual(WorkspaceEdit.is({ documentChanges: [documentEdit] }), true);
+			}
 		});
 		test('validates nested text edits and snippet edits', () => {
 			const snippet = { range: edit.range, snippet: { kind: 'snippet', value: '$1' } };
@@ -312,7 +314,9 @@ suite('Type guards', () => {
 			const documentEdit = { textDocument, edits: [edit] };
 			assert.strictEqual(WorkspaceEdit.is({ documentChanges: [create, documentEdit, rename, del] }), true);
 			for (const operation of [create, rename, del]) {
-				assert.strictEqual(WorkspaceEdit.is({ documentChanges: [{ ...operation, options: null }] }), false);
+				const invalid = { ...operation, options: null };
+				assert.strictEqual(WorkspaceEdit.is({ documentChanges: [invalid] }), false);
+				assert.strictEqual(WorkspaceEdit.is({ documentChanges: [{ ...documentEdit, ...invalid }] }), false);
 			}
 		});
 	});
