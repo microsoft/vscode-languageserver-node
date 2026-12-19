@@ -90,6 +90,30 @@ const msgpackDecoder: FunctionContentTypeDecoder = {
 };
 
 suite('Messages', () => {
+	for (const failingWrite of [1, 2]) {
+		test(`Reports rejected ${failingWrite === 1 ? 'header' : 'body'} writes with message and error count`, async () => {
+			let writes = 0;
+			const error = new Error('Write failed');
+			const writable = new Writable({
+				write(_chunk, _encoding, callback) {
+					writes++;
+					callback(writes === failingWrite ? error : undefined);
+				}
+			});
+			const writer = new StreamMessageWriter(writable);
+			const errors: [Error, Message | undefined, number | undefined][] = [];
+			writer.onError((event) => errors.push(event));
+			const request: RequestMessage = { jsonrpc: '2.0', id: 1, method: 'example' };
+			try {
+				await assert.rejects(writer.write(request), (actual) => actual === error);
+				assert.ok(errors.some(([actual, message, count]) => actual === error && message === request && count === 1));
+			} finally {
+				writer.dispose();
+				writable.destroy();
+			}
+		});
+	}
+
 	test('Writing', async () => {
 		const writable = new TestWritable();
 		const writer = new StreamMessageWriter(writable, 'ascii');
@@ -322,6 +346,53 @@ suite('Messages', () => {
 			}
 		}
 	});
+
+	for (const contentLength of ['43junk', '43.0', '0x2b', '+43', '43e0', '9007199254740992', '-1', '-43']) {
+		test(`Reject malformed Content-Length ${contentLength}`, async () => {
+			const readable = new Readable({ read() {} });
+			const reader = new StreamMessageReader(readable);
+			reader.partialMessageTimeout = 0;
+			const errors: Error[] = [];
+			const messages: Message[] = [];
+			reader.onError(error => errors.push(error));
+			const listener = reader.listen(message => messages.push(message));
+			try {
+				readable.emit('data', Buffer.from(`Content-Length: ${contentLength}\r\n\r\n{"jsonrpc":"2.0","id":1,"method":"example"}`));
+				await new Promise<void>(resolve => setImmediate(resolve));
+				assert.strictEqual(errors.length, 1, 'Expected an invalid length error.');
+				assert.match(errors[0].message, /Content-Length/);
+				assert.strictEqual(messages.length, 0, 'A malformed length must not deliver a message.');
+			} finally {
+				listener.dispose();
+				reader.dispose();
+				readable.destroy();
+			}
+		});
+	}
+
+	for (const contentLength of ['43', '00043', ' 43 ']) {
+		test(`Read decimal Content-Length ${JSON.stringify(contentLength)} in chunks`, async () => {
+			const readable = new Readable({ read() {} });
+			const reader = new StreamMessageReader(readable);
+			reader.partialMessageTimeout = 0;
+			const messages: Message[] = [];
+			const errors: Error[] = [];
+			reader.onError(error => errors.push(error));
+			const listener = reader.listen(message => messages.push(message));
+			try {
+				readable.emit('data', Buffer.from(`Content-Length: ${contentLength}\r\n\r\n`));
+				readable.emit('data', Buffer.from('{"jsonrpc":"2.0",'));
+				readable.emit('data', Buffer.from('"id":1,"method":"example"}'));
+				await new Promise<void>(resolve => setImmediate(resolve));
+				assert.deepStrictEqual(errors, []);
+				assert.deepStrictEqual(messages, [{ jsonrpc: '2.0', id: 1, method: 'example' }]);
+			} finally {
+				listener.dispose();
+				reader.dispose();
+				readable.destroy();
+			}
+		});
+	}
 
 	test('Read without Content-Length', (done) => {
 		const readable = new Readable();

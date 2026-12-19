@@ -278,6 +278,17 @@ namespace CodeBlock {
 	}
 }
 
+// Check only the envelope. The converter validates individual edits as it converts them.
+export function isTextDocumentEditShape(change: unknown): change is { textDocument: ls.OptionalVersionedTextDocumentIdentifier; edits: unknown[] } {
+	if (typeof change !== 'object' || change === null || Array.isArray(change)) {
+		return false;
+	}
+	const kind = 'kind' in change ? change.kind : undefined;
+	return kind !== ls.ResourceOperationKind.Create && kind !== ls.ResourceOperationKind.Rename && kind !== ls.ResourceOperationKind.Delete
+		&& 'textDocument' in change && ls.OptionalVersionedTextDocumentIdentifier.is(change.textDocument)
+		&& 'edits' in change && Array.isArray(change.edits);
+}
+
 export function createConverter(
 	uriConverter: URIConverter | undefined,
 	trustMarkdown: boolean | { readonly enabledCommands: readonly string[] },
@@ -334,13 +345,13 @@ export function createConverter(
 		const result = new ProtocolDiagnostic(asRange(diagnostic.range), message, asDiagnosticSeverity(diagnostic.severity), diagnostic.data);
 		if (diagnostic.code !== undefined) {
 			if (typeof diagnostic.code === 'string' || typeof diagnostic.code === 'number') {
+				result.code = diagnostic.code;
 				if (ls.CodeDescription.is(diagnostic.codeDescription)) {
-					result.code = {
-						value: diagnostic.code,
-						target: asUri(diagnostic.codeDescription.href)
-					};
-				} else {
-					result.code = diagnostic.code;
+					try {
+						result.code = { value: diagnostic.code, target: asUri(diagnostic.codeDescription.href) };
+					} catch {
+						// Keep the plain diagnostic code when the optional help link cannot be converted.
+					}
 				}
 			} else if (DiagnosticCode.is(diagnostic.code)) {
 				// This is for backwards compatibility of a proposed API.
@@ -652,17 +663,20 @@ export function createConverter(
 
 	function applyData(item: ls.CompletionItem, defaultData: any, applyKind: ls.ApplyKind | undefined): string[] | undefined {
 		if (applyKind === ls.ApplyKind.Merge) {
+			// Without item data the default is used as-is.
+			if (item.data === undefined || item.data === null) {
+				return defaultData;
+			}
+
 			const data = {
 				...defaultData,
 			};
 
-			if (item.data) {
-				Object.entries(item.data).forEach(([key, value]) => {
-					if (value !== undefined && value !== null) {
-						data[key] = value;
-					}
-				});
-			}
+			Object.entries(item.data).forEach(([key, value]) => {
+				if (value !== undefined && value !== null) {
+					data[key] = value;
+				}
+			});
 
 			return data;
 		}
@@ -693,7 +707,7 @@ export function createConverter(
 			} else {
 				return { text: newText, range: range, fromEdit: true };
 			}
-		} else if (item.insertText) {
+		} else if (Is.string(item.insertText)) {
 			if (insertTextFormat === ls.InsertTextFormat.Snippet) {
 				return { text: new code.SnippetString(item.insertText), fromEdit: false };
 			} else {
@@ -1103,7 +1117,7 @@ export function createConverter(
 		}
 		const result: ProtocolCodeLens = new ProtocolCodeLens(asRange(item.range));
 		if (item.command) { result.command = asCommand(item.command); }
-		if (item.data !== undefined && item.data !== null) { result.data = item.data; }
+		if (item.data !== undefined) { result.data = item.data; }
 		return result;
 	}
 
@@ -1150,16 +1164,21 @@ export function createConverter(
 					result.renameFile(_uriConverter(change.oldUri), _uriConverter(change.newUri), change.options, asMetadata(change.annotationId));
 				} else if (ls.DeleteFile.is(change)) {
 					result.deleteFile(_uriConverter(change.uri), change.options, asMetadata(change.annotationId));
-				} else if (ls.TextDocumentEdit.is(change)) {
+				} else if (isTextDocumentEditShape(change)) {
 					const uri = _uriConverter(change.textDocument.uri);
 					const edits: [code.TextEdit | code.SnippetTextEdit, code.WorkspaceEditEntryMetadata | undefined][] = [];
-					for (const edit of change.edits) {
-						if (ls.AnnotatedTextEdit.is(edit)) {
+					for (let i = 0; i < change.edits.length; i++) {
+						const edit = change.edits[i];
+						const isObject = typeof edit === 'object' && edit !== null;
+						const hasAnnotation = isObject && 'annotationId' in edit && edit.annotationId !== undefined;
+						if (hasAnnotation && ls.AnnotatedTextEdit.is(edit)) {
 							edits.push([new code.TextEdit(asRange(edit.range), edit.newText), asMetadata(edit.annotationId)]);
-						} else if (ls.SnippetTextEdit.is(edit)) {
+						} else if (isObject && 'snippet' in edit && ls.SnippetTextEdit.is(edit)) {
 							edits.push([new code.SnippetTextEdit(asRange(edit.range), new code.SnippetString(edit.snippet.value)), asMetadata(edit.annotationId)]);
-						} else {
+						} else if (!hasAnnotation && ls.TextEdit.is(edit)) {
 							edits.push([new code.TextEdit(asRange(edit.range), edit.newText), undefined]);
+						} else {
+							throw new Error(`Invalid text edit at index ${i} for ${change.textDocument.uri}`);
 						}
 					}
 					result.set(uri, edits);
@@ -1192,7 +1211,7 @@ export function createConverter(
 		// target must be optional in DocumentLink
 		const link = new ProtocolDocumentLink(range, target);
 		if (item.tooltip !== undefined) { link.tooltip = item.tooltip; }
-		if (item.data !== undefined && item.data !== null) { link.data = item.data; }
+		if (item.data !== undefined) { link.data = item.data; }
 		return link;
 	}
 

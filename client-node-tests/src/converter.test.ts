@@ -14,7 +14,7 @@ declare module 'vscode' {
 	}
 }
 
-import { strictEqual, deepEqual, ok, deepStrictEqual } from 'assert';
+import { strictEqual, deepEqual, ok, deepStrictEqual, rejects } from 'assert';
 import * as sinon from 'sinon';
 
 import * as proto from 'vscode-languageclient';
@@ -163,6 +163,18 @@ suite('Async Array', () => {
 		strictEqual(yielded, ranges.length);
 		strictEqual(sum, 55);
 	}).timeout(5000);
+
+	test('forEach rejects with the original error after yielding', async () => {
+		const error = new Error('Conversion failed');
+		let yielded = false;
+		const result = async.forEach([1, 2], () => {
+			if (yielded) {
+				throw error;
+			}
+			clock.tick(2);
+		}, undefined, { yieldAfter: 2, yieldCallback: () => { yielded = true; } });
+		await rejects(result, reason => reason === error);
+	});
 });
 
 suite('Protocol Converter', () => {
@@ -286,6 +298,25 @@ suite('Protocol Converter', () => {
 		assertComplexCode(result.code);
 		strictEqual(result.code.value, 99);
 		strictEqual(result.code.target.toString(), 'https://code.visualstudio.com/');
+	});
+
+	test('Diagnostics - Invalid help link does not discard the batch', async () => {
+		const converter = protocolConverter.createConverter(value => vscode.Uri.parse(value, true), false, false, false);
+		const range = proto.Range.create(0, 0, 0, 1);
+		const validHref = 'https://code.visualstudio.com/';
+		const diagnostics: proto.Diagnostic[] = [
+			{ range, message: 'Diagnostic with a scheme-less help link', code: 'SYSLIB1230', codeDescription: { href: 'aka.ms/GeneratedComInterfaceUsage' } },
+			{ range, message: 'Diagnostic with a valid help link', code: 99, codeDescription: { href: validHref } }
+		];
+
+		const result = await converter.asDiagnostics(diagnostics);
+		strictEqual(result.length, 2);
+		strictEqual(result[0].message, diagnostics[0].message);
+		strictEqual(result[0].code, 'SYSLIB1230');
+		const validCode = result[1].code;
+		assertComplexCode(validCode);
+		strictEqual(validCode.value, 99);
+		strictEqual(validCode.target.toString(), validHref);
 	});
 
 	test('Diagnostic - Complex Code - Deprecated', () => {
@@ -506,6 +537,19 @@ suite('Protocol Converter', () => {
 		strictEqual(result.insertText, 'insert');
 		const back = c2p.asCompletionItem(result);
 		strictEqual(back.insertText, 'insert');
+	});
+
+	test('Completion Item - Preserve Empty Insert Text', () => {
+		const completionItem: proto.CompletionItem = {
+			label: 'item',
+			insertText: ''
+		};
+
+		const result = p2c.asCompletionItem(completionItem);
+		strictEqual(result.label, completionItem.label);
+		strictEqual(result.insertText, '');
+		const back = c2p.asCompletionItem(result);
+		strictEqual(back.insertText, '');
 	});
 
 	test('Completion Item - Snippet String', () => {
@@ -1001,6 +1045,30 @@ suite('Protocol Converter', () => {
 		deepStrictEqual(protoResult.data, {'d': 'd'}); // gets default
 	});
 
+	test('Completion Result - applyKind:merge - data - non-object default supplied, item undefined', async () => {
+		const completionResult: proto.CompletionList = {
+			isIncomplete: false,
+			itemDefaults: { data: 'd' },
+			applyKind: { data: proto.ApplyKind.Merge },
+			items: [{ label: 'item' }]
+		};
+		const result = await p2c.asCompletionResult(completionResult);
+		const protoResult = await c2p.asCompletionItem(result.items[0]);
+		strictEqual(protoResult.data, 'd'); // default used as-is
+	});
+
+	test('Completion Result - applyKind:merge - data - neither supplied', async () => {
+		const completionResult: proto.CompletionList = {
+			isIncomplete: false,
+			itemDefaults: { },
+			applyKind: { data: proto.ApplyKind.Merge },
+			items: [{ label: 'item' }]
+		};
+		const result = await p2c.asCompletionResult(completionResult);
+		const protoResult = await c2p.asCompletionItem(result.items[0]);
+		strictEqual(protoResult.data, undefined);
+	});
+
 	test('Completion Result - applyKind:merge - data - both supplied, item has null fields', async () => {
 		const completionResult: proto.CompletionList = {
 			isIncomplete: false,
@@ -1353,6 +1421,15 @@ suite('Protocol Converter', () => {
 		strictEqual(result.data, codeLens.data);
 	});
 
+	test('Code Lens and Document Link Preserve Falsy Data', () => {
+		const range = proto.Range.create(1, 2, 8, 9);
+		const values = [0, false, '', null];
+		deepStrictEqual(values.map(data => [
+			c2p.asCodeLens(p2c.asCodeLens(proto.CodeLens.create(range, data))).data,
+			c2p.asDocumentLink(p2c.asDocumentLink(proto.DocumentLink.create(range, undefined, data))).data,
+		]), values.map(data => [data, data]));
+	});
+
 	test('WorkspaceEdit', async () => {
 		const workspaceChange = new proto.WorkspaceChange();
 		const uri1 = 'file:///abc.txt';
@@ -1375,6 +1452,46 @@ suite('Protocol Converter', () => {
 
 		strictEqual(await p2c.asWorkspaceEdit(undefined), undefined);
 		strictEqual(await p2c.asWorkspaceEdit(null), undefined);
+	});
+
+	test('WorkspaceEdit validates each edit range once during conversion', async () => {
+		const textDocument = { uri: 'file:///a', version: 1 };
+		const edits = [
+			proto.TextEdit.insert(proto.Position.create(0, 0), 'plain'),
+			proto.AnnotatedTextEdit.insert(proto.Position.create(1, 0), 'annotated', 'a'),
+			{ range: proto.Range.create(2, 0, 2, 1), snippet: proto.StringValue.createSnippet('$1') }
+		];
+		const check = sinon.spy(proto.Range, 'is');
+		try {
+			await p2c.asWorkspaceEdit({ documentChanges: [{ textDocument, edits }], changeAnnotations: { a: { label: 'Rename' } } });
+			deepStrictEqual(check.args.map(([range]) => range), edits.map(edit => edit.range));
+		} finally {
+			check.restore();
+		}
+	});
+
+	test('WorkspaceEdit rejects invalid entries instead of treating them as plain edits', async () => {
+		const textDocument = { uri: 'file:///a', version: null };
+		const edit = proto.TextEdit.insert(proto.Position.create(0, 0), 'text');
+		const invalid = { ...edit, annotationId: null };
+		for (const edits of [[edit, invalid], new Array<proto.TextEdit>(1)]) {
+			await rejects(p2c.asWorkspaceEdit({ documentChanges: [{ textDocument, edits }] }), /Invalid text edit/);
+		}
+	});
+
+	test('WorkspaceEdit does not convert invalid file operations as text edits', async () => {
+		const uri = 'file:///a';
+		const edit = proto.TextEdit.insert(proto.Position.create(0, 0), 'text');
+		const documentEdit = proto.TextDocumentEdit.create({ uri, version: null }, [edit]);
+		for (const operation of [proto.CreateFile.create(uri), proto.RenameFile.create(uri, 'file:///b'), proto.DeleteFile.create(uri)]) {
+			const change = { ...documentEdit, ...operation, options: null };
+			await rejects(p2c.asWorkspaceEdit({ documentChanges: [change] }), /Unknown workspace edit change received/);
+		}
+		for (const kind of [0, 'text']) {
+			const nonOperation = { ...documentEdit, kind };
+			const result = await p2c.asWorkspaceEdit({ documentChanges: [nonOperation] });
+			strictEqual(result.get(vscode.Uri.parse(uri))[0].newText, edit.newText);
+		}
 	});
 
 	test('Uri Rewrite', () => {

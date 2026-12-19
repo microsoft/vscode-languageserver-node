@@ -4,11 +4,12 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { strictEqual, ok } from 'assert';
+import { runInNewContext } from 'vm';
 import { Uri } from 'vscode';
 
 import {
 	Position, Range, TextDocumentIdentifier, TextDocumentItem, VersionedTextDocumentIdentifier, Command, CodeLens, CodeActionContext,
-	Diagnostic, DiagnosticSeverity, WorkspaceChange, TextDocumentEdit, CreateFile, RenameFile, DeleteFile, ChangeAnnotation,
+	Diagnostic, DiagnosticSeverity, WorkspaceChange, WorkspaceEdit, TextDocumentEdit, CreateFile, RenameFile, DeleteFile, ChangeAnnotation,
 	AnnotatedTextEdit, TextEdit, type RelativePattern
 } from 'vscode-languageclient';
 
@@ -185,6 +186,11 @@ suite('Protocol Helper Tests', () => {
 		strictEqual(edits[0].newText, 'insert');
 	});
 
+	test('WorkspaceEdit - changes and change annotations from another realm', () => {
+		const edit = runInNewContext('({ changes: { "file:///a": [] }, changeAnnotations: { a: { label: "Rename" } } })');
+		strictEqual(WorkspaceEdit.is(edit), true);
+	});
+
 	test('WorkspaceEdit - change annotations', () => {
 		const workspaceChange = new WorkspaceChange();
 		const uri = 'file:///abc.txt';
@@ -203,6 +209,19 @@ suite('Protocol Helper Tests', () => {
 		strictEqual(annotation.label, 'label');
 		strictEqual(annotation.needsConfirmation, true);
 		strictEqual(annotation.description, 'description');
+	});
+
+	test('Glob Pattern', () => {
+		const resource = Uri.file('/folder/nested/file.ts');
+		ok(matchGlobPattern('**/*.{ts,js}', resource));
+		ok(!matchGlobPattern('**/*.txt', resource));
+		ok(matchGlobPattern('!**/*.txt', resource));
+		ok(!matchGlobPattern('!**/*.ts', resource));
+	});
+
+	test('Empty and comment glob patterns', () => {
+		ok(!matchGlobPattern('', Uri.parse('untitled:')));
+		ok(!matchGlobPattern('#comment', Uri.file('/folder/file.ts')));
 	});
 
 	test('Relative Pattern', () => {

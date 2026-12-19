@@ -894,6 +894,32 @@ suite('Client integration', () => {
 		assert.ok(middlewareCalled);
 	});
 
+	test('Document Formatting passes through additional formatting options', async () => {
+		const provider = client.getFeature(lsclient.DocumentFormattingRequest.method).getProvider(document);
+		isDefined(provider);
+		const result = await provider.provideDocumentFormattingEdits(document, {
+			tabSize: 4,
+			insertSpaces: false,
+			trimTrailingWhitespace: true,
+			customSetting: 'customValue'
+		}, tokenSource.token);
+		isArray(result, vscode.TextEdit);
+		const params = await client.sendRequest(
+			new lsclient.ProtocolRequestType<any, any, never, any, any>('testing/lastFormattingRequest'),
+			{},
+			tokenSource.token
+		);
+		assert.deepStrictEqual(params, {
+			textDocument: { uri: document.uri.toString() },
+			options: {
+				tabSize: 4,
+				insertSpaces: false,
+				trimTrailingWhitespace: true,
+				customSetting: 'customValue'
+			}
+		});
+	});
+
 	test('Document Range Formatting', async () => {
 		const provider = client.getFeature(lsclient.DocumentRangeFormattingRequest.method).getProvider(document);
 		isDefined(provider);
@@ -932,6 +958,28 @@ suite('Client integration', () => {
 		await provider.provideOnTypeFormattingEdits(document, position, 'a', { tabSize: 4, insertSpaces: false }, tokenSource.token);
 		middleware.provideDocumentFormattingEdits = undefined;
 		assert.ok(middlewareCalled);
+	});
+
+	test('validateWorkspaceEdit checks document versions without reading individual edits', () => {
+		const edits: proto.TextEdit[] = [];
+		Object.defineProperty(edits, 0, { get: () => assert.fail('Unexpected edit access during version check') });
+		const textDocument = { uri: document.uri.toString(), version: document.version };
+		const workspaceEdit = { documentChanges: [{ textDocument, edits }] };
+		assert.strictEqual(client.validateWorkspaceEdit(workspaceEdit), true);
+		textDocument.version++;
+		assert.strictEqual(client.validateWorkspaceEdit(workspaceEdit), false);
+	});
+
+	test('validateWorkspaceEdit ignores extra document versions on file operations', () => {
+		const stale = { textDocument: { uri: document.uri.toString(), version: document.version + 1 }, edits: [] };
+		const file = 'file:///a';
+		for (const operation of [proto.CreateFile.create(file), proto.RenameFile.create(file, 'file:///b'), proto.DeleteFile.create(file)]) {
+			assert.strictEqual(client.validateWorkspaceEdit({ documentChanges: [{ ...operation, ...stale }] }), true);
+		}
+		for (const kind of [0, 'text']) {
+			const textEdit = { ...stale, kind };
+			assert.strictEqual(client.validateWorkspaceEdit({ documentChanges: [textEdit] }), false);
+		}
 	});
 
 	test('Rename', async () => {
@@ -1200,6 +1248,18 @@ suite('Client integration', () => {
 	});
 
 	suite('File Operations', () => {
+		test('Reject empty and comment glob patterns', () => {
+			const feature = client.getFeature(lsclient.DidCreateFilesNotification.method);
+			isDefined(feature);
+
+			for (const glob of ['', '#comment']) {
+				assert.throws(() => feature.register({
+					id: 'invalid-glob-pattern',
+					registerOptions: { filters: [{ pattern: { glob } }] }
+				}), { message: `Invalid pattern ${glob}!` });
+			}
+		});
+
 		const referenceFileUri = vscode.Uri.parse('/dummy-edit');
 		function ensureReferenceEdit(edits: vscode.WorkspaceEdit, type: string, expectedLines: string[]) {
 			// Ensure the edits are as expected.
@@ -1550,6 +1610,171 @@ suite('Client integration', () => {
 			);
 
 			middleware.workspace.didDeleteFiles = undefined;
+		});
+
+		test('Did Rename Files with a folder URI without a trailing slash', async () => {
+			const feature = client.getFeature(lsclient.DidRenameFilesNotification.method);
+			isDefined(feature);
+
+			// VS Code reports folders without a trailing slash. They only match the `**/renamed-static/**/`
+			// folder glob if the folder type stashed during WillRename is used after the folder is gone.
+			const files = [{ oldUri: toWorkspaceUri('my/renamed-static/folder-without-slash'), newUri: toWorkspaceUri('my-new/renamed-static/folder-without-slash') }];
+			await fsProvider.createDirectory(files[0].oldUri);
+			// eslint-disable-next-line no-async-promise-executor
+			await new Promise<vscode.WorkspaceEdit>(async (resolve, reject) => {
+				const featureWithWillRename = feature as any as { willRename(e: vscode.FileWillRenameEvent): void };
+				featureWithWillRename.willRename({ files, waitUntil: resolve, token: tokenSource.token });
+				reject(new Error('Feature unexpectedly did not call waitUntil synchronously'));
+			});
+			await deleteTestItems(files.map((f) => f.oldUri));
+
+			await feature.send({ files });
+			await ensureNotificationReceived(
+				'rename',
+				{
+					files: [
+						{ oldUri: toWorkspaceUri('my/renamed-static/folder-without-slash').toString(), newUri: toWorkspaceUri('my-new/renamed-static/folder-without-slash').toString() },
+					],
+				},
+			);
+		});
+
+		test('Will Rename Files does not cache the file type of an unrelated path', async () => {
+			const feature = client.getFeature(lsclient.DidRenameFilesNotification.method);
+			isDefined(feature);
+
+			// The cache is only cleared when a matching DidRename is sent, so unrelated paths must not be stashed.
+			const featureWithCache = feature as any as { willRename(e: vscode.FileWillRenameEvent): void; _fsPathFileTypes: Map<string, vscode.FileType> };
+			const cacheSize = featureWithCache._fsPathFileTypes.size;
+			const files = [{ oldUri: toWorkspaceUri('my/unrelated/file.txt'), newUri: toWorkspaceUri('my-new/unrelated/file.txt') }];
+			await createTestItems(files.map((f) => f.oldUri));
+			try {
+				// eslint-disable-next-line no-async-promise-executor
+				await new Promise<vscode.WorkspaceEdit>(async (resolve, reject) => {
+					featureWithCache.willRename({ files, waitUntil: resolve, token: tokenSource.token });
+					reject(new Error('Feature unexpectedly did not call waitUntil synchronously'));
+				});
+				assert.strictEqual(featureWithCache._fsPathFileTypes.size, cacheSize);
+			} finally {
+				await deleteTestItems(files.map((f) => f.oldUri));
+			}
+		});
+
+		test('Did Rename Files of a folder after a filtered-out file at the same path', async () => {
+			const feature = client.getFeature(lsclient.DidRenameFilesNotification.method);
+			isDefined(feature);
+
+			// As a file, this path matches the `**/renamed-static/**/` folder glob once `/` is appended but is filtered out.
+			// The cached type must not outlive that did event and hide the later rename of a folder at the same path.
+			const featureWithWillRename = feature as any as { willRename(e: vscode.FileWillRenameEvent): void };
+			const files = [{ oldUri: toWorkspaceUri('my/renamed-static/entry'), newUri: toWorkspaceUri('my-new/renamed-static/entry') }];
+			const rename = async () => {
+				// eslint-disable-next-line no-async-promise-executor
+				await new Promise<vscode.WorkspaceEdit>(async (resolve, reject) => {
+					featureWithWillRename.willRename({ files, waitUntil: resolve, token: tokenSource.token });
+					reject(new Error('Feature unexpectedly did not call waitUntil synchronously'));
+				});
+				await deleteTestItems(files.map((f) => f.oldUri));
+				await feature.send({ files });
+			};
+
+			await createTestItems(files.map((f) => f.oldUri));
+			await rename();
+			await fsProvider.createDirectory(files[0].oldUri);
+			await rename();
+			await ensureNotificationReceived(
+				'rename',
+				{
+					files: [
+						{ oldUri: toWorkspaceUri('my/renamed-static/entry').toString(), newUri: toWorkspaceUri('my-new/renamed-static/entry').toString() },
+					],
+				},
+			);
+		});
+
+		test('Did Rename Files of a folder renamed while the middleware of an earlier rename is pending', async () => {
+			const feature = client.getFeature(lsclient.DidRenameFilesNotification.method);
+			isDefined(feature);
+
+			// Finishing rename A must not clear the type that rename B cached during WillRename, after its folder is gone.
+			const featureWithWillRename = feature as any as { willRename(e: vscode.FileWillRenameEvent): void };
+			const willRename = async (files: { oldUri: vscode.Uri; newUri: vscode.Uri }[]) => {
+				await fsProvider.createDirectory(files[0].oldUri);
+				// eslint-disable-next-line no-async-promise-executor
+				await new Promise<vscode.WorkspaceEdit>(async (resolve, reject) => {
+					featureWithWillRename.willRename({ files, waitUntil: resolve, token: tokenSource.token });
+					reject(new Error('Feature unexpectedly did not call waitUntil synchronously'));
+				});
+				await deleteTestItems(files.map((f) => f.oldUri));
+			};
+			const filesA = [{ oldUri: toWorkspaceUri('my/renamed-static/overlap-a'), newUri: toWorkspaceUri('my-new/renamed-static/overlap-a') }];
+			const filesB = [{ oldUri: toWorkspaceUri('my/renamed-static/overlap-b'), newUri: toWorkspaceUri('my-new/renamed-static/overlap-b') }];
+
+			let middlewareEntered!: () => void;
+			const entered = new Promise<void>((resolve) => middlewareEntered = resolve);
+			let releaseMiddleware!: () => void;
+			const released = new Promise<void>((resolve) => releaseMiddleware = resolve);
+			middleware.workspace = middleware.workspace || {};
+			middleware.workspace.didRenameFiles = async (event, next) => {
+				middlewareEntered();
+				await released;
+				return next(event);
+			};
+			try {
+				await willRename(filesA);
+				const sendA = feature.send({ files: filesA });
+				await entered;
+				await willRename(filesB);
+				releaseMiddleware();
+				await sendA;
+
+				await feature.send({ files: filesB });
+				await ensureNotificationReceived(
+					'rename',
+					{
+						files: [
+							{ oldUri: toWorkspaceUri('my/renamed-static/overlap-b').toString(), newUri: toWorkspaceUri('my-new/renamed-static/overlap-b').toString() },
+						],
+					},
+				);
+			} finally {
+				releaseMiddleware();
+				middleware.workspace.didRenameFiles = undefined;
+			}
+		});
+
+		test('Did Delete Files with a folder URI without a trailing slash', async () => {
+			const feature = client.getFeature(lsclient.DidDeleteFilesNotification.method);
+			isDefined(feature);
+
+			const registrationId = 'deleted-folders';
+			feature.register({
+				id: registrationId,
+				registerOptions: { filters: [{ scheme: fsProvider.scheme, pattern: { glob: '**/deleted-folders/**/', matches: 'folder' } }] }
+			});
+			try {
+				const files = [toWorkspaceUri('my/deleted-folders/folder-without-slash')];
+				await fsProvider.createDirectory(files[0]);
+				// eslint-disable-next-line no-async-promise-executor
+				await new Promise<vscode.WorkspaceEdit>(async (resolve, reject) => {
+					const featureWithWillDelete = feature as any as { willDelete(e: vscode.FileWillDeleteEvent): void };
+					featureWithWillDelete.willDelete({ files, waitUntil: resolve, token: tokenSource.token });
+					reject(new Error('Feature unexpectedly did not call waitUntil synchronously'));
+				});
+				await deleteTestItems(files);
+
+				await feature.send({ files });
+				await ensureNotificationReceived(
+					'delete',
+					{
+						files: [
+							{ uri: toWorkspaceUri('my/deleted-folders/folder-without-slash').toString() },
+						],
+					},
+				);
+			} finally {
+				feature.unregister(registrationId);
+			}
 		});
 
 		async function createTestItems(items: vscode.Uri[]): Promise<void> {
@@ -2703,6 +2928,205 @@ suite('Server tests', () => {
 		}
 	}).timeout(10000);
 
+	function createRetryClient(server: string, initializationFailedHandler?: lsclient.InitializationFailedHandler): lsclient.LanguageClient {
+		// The client owns its output channel: it logs the server's exit after start() and
+		// stop() settle, and recreates a channel it already disposed on stop.
+		return new lsclient.LanguageClient('initialization-retry', 'Initialization retry', {
+			module: path.join(__dirname, './servers', server),
+			transport: lsclient.TransportKind.ipc,
+		}, {
+			initializationFailedHandler,
+			errorHandler: {
+				error: () => ({ action: lsclient.ErrorAction.Continue }),
+				closed: () => ({ action: lsclient.CloseAction.DoNotRestart, handled: true }),
+			}
+		});
+	}
+
+	async function withUnhandledRejections(body: (unhandled: unknown[]) => Promise<void>): Promise<void> {
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown) => unhandled.push(reason);
+		process.on('unhandledRejection', onUnhandled);
+		try {
+			await body(unhandled);
+		} finally {
+			process.off('unhandledRejection', onUnhandled);
+		}
+	}
+
+	test('Start resolves once a retried initialization succeeds', async () => {
+		const handler = sinon.stub().returns(true);
+		const client = createRetryClient('retryInitializeServer.js', handler);
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				await client.start();
+				assert.strictEqual(handler.callCount, 1);
+				assert.strictEqual(client.state, lsclient.State.Running);
+				assert.strictEqual(client.isRunning(), true);
+				// A second start shares the settled start promise.
+				await client.start();
+				await client.stop();
+				assert.strictEqual(client.state, lsclient.State.Stopped);
+				assert.deepStrictEqual(unhandled, []);
+			});
+		} finally {
+			await client.dispose();
+			client.diagnostics?.dispose();
+		}
+	}).timeout(10000);
+
+	test('Start rejects when a retried initialization fails again', async () => {
+		const handler = sinon.stub();
+		handler.onFirstCall().returns(true);
+		handler.returns(false);
+		// The server fails the retry with a distinct error, so the final error is observable.
+		const client = createRetryClient('retryThenFailInitializeServer.js', handler);
+		const stopped = new Promise<void>(resolve => {
+			const listener = client.onDidChangeState(event => {
+				if (event.newState === lsclient.State.Stopped) {
+					listener.dispose();
+					resolve();
+				}
+			});
+		});
+		const stop = sinon.spy(client, 'stop');
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				await assert.rejects(client.start(), /Initialization failed after retry/);
+				assert.strictEqual(handler.callCount, 2);
+				assert.match(String(handler.secondCall.args[0]), /Initialization failed after retry/);
+				assert.strictEqual(client.state, lsclient.State.StartFailed);
+				assert.strictEqual(stop.callCount, 1);
+				await stopped;
+				assert.notStrictEqual(client.state, lsclient.State.Running);
+				assert.deepStrictEqual(unhandled, []);
+			});
+		} finally {
+			stop.restore();
+			await client.dispose();
+			client.diagnostics?.dispose();
+		}
+	}).timeout(10000);
+
+	test('Start waits for the retry choice of a retryable initialization error', async () => {
+		const client = createRetryClient('retryInitializeServer.js');
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves({ title: 'Retry', id: 'retry' } as any);
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				await client.start();
+				assert.deepStrictEqual(showErrorMessage.getCalls().map(call => call.args), [['Initialization refused', { title: 'Retry', id: 'retry' }]]);
+				assert.strictEqual(client.state, lsclient.State.Running);
+				await client.stop();
+				assert.deepStrictEqual(unhandled, []);
+			});
+		} finally {
+			showErrorMessage.restore();
+			await client.dispose();
+			client.diagnostics?.dispose();
+		}
+	}).timeout(10000);
+
+	test('Start rejects when the retry choice of a retryable initialization error is dismissed', async () => {
+		const client = createRetryClient('retryInitializeServer.js');
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+		const stopped = new Promise<void>(resolve => {
+			const listener = client.onDidChangeState(event => {
+				if (event.newState === lsclient.State.Stopped) {
+					listener.dispose();
+					resolve();
+				}
+			});
+		});
+		const stop = sinon.spy(client, 'stop');
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				await assert.rejects(client.start(), /Initialization refused/);
+				// The retry choice is offered once; the failed start is then reported as well.
+				assert.deepStrictEqual(showErrorMessage.firstCall.args, ['Initialization refused', { title: 'Retry', id: 'retry' }]);
+				assert.strictEqual(showErrorMessage.getCalls().filter(call => call.args[0] === 'Initialization refused').length, 1);
+				assert.strictEqual(client.state, lsclient.State.StartFailed);
+				assert.strictEqual(stop.callCount, 1);
+				await stopped;
+				assert.deepStrictEqual(unhandled, []);
+			});
+		} finally {
+			stop.restore();
+			showErrorMessage.restore();
+			await client.dispose();
+			client.diagnostics?.dispose();
+		}
+	}).timeout(10000);
+
+	test('Start rejects with the final error when the retry chosen for an initialization error fails', async () => {
+		const client = createRetryClient('retryThenFailInitializeServer.js');
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage');
+		showErrorMessage.withArgs('Initialization refused').resolves({ title: 'Retry', id: 'retry' } as any);
+		showErrorMessage.resolves(undefined);
+		const stopped = new Promise<void>(resolve => {
+			const listener = client.onDidChangeState(event => {
+				if (event.newState === lsclient.State.Stopped) {
+					listener.dispose();
+					resolve();
+				}
+			});
+		});
+		const stop = sinon.spy(client, 'stop');
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				await assert.rejects(client.start(), /Initialization failed after retry/);
+				// Retry is offered for the first error only; the final error can't be retried.
+				assert.deepStrictEqual(showErrorMessage.withArgs('Initialization refused').getCalls().map(call => call.args), [['Initialization refused', { title: 'Retry', id: 'retry' }]]);
+				assert.strictEqual(showErrorMessage.withArgs('Initialization failed after retry', sinon.match.object).callCount, 0);
+				assert.strictEqual(client.state, lsclient.State.StartFailed);
+				// Only the failed retry stops the client, which terminates the server process.
+				assert.strictEqual(stop.callCount, 1);
+				await stopped;
+				assert.strictEqual(stop.callCount, 1);
+				assert.deepStrictEqual(unhandled, []);
+			});
+		} finally {
+			stop.restore();
+			showErrorMessage.restore();
+			await client.dispose();
+			client.diagnostics?.dispose();
+		}
+	}).timeout(10000);
+
+	test('Start rejects when the connection closes while the retry choice is shown', async () => {
+		const client = createRetryClient('exitOnInitializeRetryServer.js');
+		// Keep the retry choice open until the test answers it.
+		let answer!: (item: vscode.MessageItem | undefined) => void;
+		const choice = new Promise<vscode.MessageItem | undefined>(resolve => answer = resolve);
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage');
+		showErrorMessage.withArgs('Initialization refused').returns(choice as any);
+		showErrorMessage.resolves(undefined);
+		const initialize = sinon.spy(client as any, 'initialize');
+		// The client must not stop after the close: the close handling already did. A failed
+		// start can't be stopped either, so the stub also keeps dispose() from rejecting.
+		const stop = sinon.stub(client, 'stop').resolves();
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				await assert.rejects(client.start(), /Connection to server got closed before initialization was retried/);
+				assert.strictEqual(showErrorMessage.withArgs('Initialization refused').callCount, 1);
+				assert.strictEqual(client.state, lsclient.State.StartFailed);
+				// Answering the stale choice afterwards changes nothing.
+				answer({ title: 'Retry', id: 'retry' } as vscode.MessageItem);
+				await new Promise(resolve => setTimeout(resolve, 100));
+				assert.strictEqual(client.state, lsclient.State.StartFailed);
+				assert.strictEqual(stop.callCount, 0);
+				assert.strictEqual(initialize.callCount, 1);
+				assert.deepStrictEqual(unhandled, []);
+			});
+		} finally {
+			answer(undefined);
+			initialize.restore();
+			showErrorMessage.restore();
+			await client.dispose();
+			stop.restore();
+			client.diagnostics?.dispose();
+		}
+	}).timeout(10000);
+
 	test('Stop fails if server crashes after shutdown request', async () => {
 		const serverOptions: lsclient.ServerOptions = {
 			module: path.join(__dirname, './servers/crashOnShutdownServer.js'),
@@ -2887,6 +3311,447 @@ suite('Server tests', () => {
 		assert.strictEqual(states.length, 1, 'After stop');
 		assert.strictEqual(states[0], lsclient.State.Stopped);
 	});
+});
+
+suite('Asynchronous initialize params', () => {
+	type ReceivedParams = { initializationOptions: any; processId: number | null; fillOrder?: string[] };
+	type FillOrderParams = lsclient.InitializeParams & { fillOrder?: string[] };
+
+	const serverModule = path.join(__dirname, './servers/initializeParamsServer.js');
+
+	function createClient(clientOptions: lsclient.LanguageClientOptions = {}): lsclient.LanguageClient {
+		return new lsclient.LanguageClient('initialize-params', 'Initialize params', {
+			module: serverModule,
+			transport: lsclient.TransportKind.ipc,
+		}, {
+			...clientOptions,
+			errorHandler: {
+				error: () => ({ action: lsclient.ErrorAction.Continue }),
+				closed: () => ({ action: lsclient.CloseAction.DoNotRestart, handled: true }),
+			}
+		});
+	}
+
+	function delay(ms: number): Promise<void> {
+		return new Promise(resolve => setTimeout(resolve, ms));
+	}
+
+	function receivedParams(client: lsclient.LanguageClient): Promise<ReceivedParams> {
+		return client.sendRequest<ReceivedParams>('initializeParams');
+	}
+
+	class FillFeature implements lsclient.StaticFeature {
+		public calls = 0;
+		constructor(private readonly fill: (params: FillOrderParams) => void | Promise<void>) {
+		}
+		getState(): lsclient.FeatureState {
+			return { kind: 'static' };
+		}
+		fillInitializeParams(params: lsclient.InitializeParams): void | Promise<void> {
+			this.calls++;
+			return this.fill(params);
+		}
+		fillClientCapabilities(): void {
+		}
+		initialize(): void {
+		}
+		clear(): void {
+		}
+	}
+
+	function pushFillOrder(params: FillOrderParams, name: string): void {
+		(params.fillOrder ??= []).push(name);
+	}
+
+	// A start that fails before the initialize request leaves the server process running.
+	// Kill it and wait until the client noticed that the connection closed.
+	async function killServer(client: lsclient.LanguageClient): Promise<void> {
+		const stopped = new Promise<void>(resolve => {
+			const listener = client.onDidChangeState(event => {
+				if (event.newState === lsclient.State.Stopped) {
+					listener.dispose();
+					resolve();
+				}
+			});
+		});
+		client.serverProcess?.kill();
+		await stopped;
+	}
+
+	async function withUnhandledRejections(body: (unhandled: unknown[]) => Promise<void>): Promise<void> {
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown) => unhandled.push(reason);
+		process.on('unhandledRejection', onUnhandled);
+		try {
+			await body(unhandled);
+		} finally {
+			process.off('unhandledRejection', onUnhandled);
+		}
+	}
+
+	test('Sends the initialization options returned by an async function', async () => {
+		const client = createClient({
+			initializationOptions: async () => {
+				await delay(20);
+				return { mode: 'async' };
+			}
+		});
+		try {
+			await client.start();
+			const received = await receivedParams(client);
+			assert.deepStrictEqual(received.initializationOptions, { mode: 'async' });
+			await client.stop();
+		} finally {
+			await client.dispose();
+		}
+	}).timeout(10000);
+
+	test('Sends the initialization options returned by a sync function or given as a value', async () => {
+		for (const initializationOptions of [() => ({ mode: 'sync' }), { mode: 'sync' }]) {
+			const client = createClient({ initializationOptions });
+			try {
+				await client.start();
+				const received = await receivedParams(client);
+				assert.deepStrictEqual(received.initializationOptions, { mode: 'sync' });
+				await client.stop();
+			} finally {
+				await client.dispose();
+			}
+		}
+	}).timeout(10000);
+
+	test('Computes the initialization options again on restart', async () => {
+		let count = 0;
+		const client = createClient({
+			initializationOptions: async () => {
+				await delay(10);
+				return { count: ++count };
+			}
+		});
+		try {
+			await client.start();
+			assert.deepStrictEqual((await receivedParams(client)).initializationOptions, { count: 1 });
+			await client.stop();
+			await client.start();
+			assert.deepStrictEqual((await receivedParams(client)).initializationOptions, { count: 2 });
+			await client.stop();
+		} finally {
+			await client.dispose();
+		}
+	}).timeout(10000);
+
+	test('Waits for features that fill the initialize params asynchronously', async () => {
+		const client = createClient();
+		const asyncFeature = new FillFeature(async (params) => {
+			await delay(50);
+			pushFillOrder(params, 'async');
+		});
+		let processIdSeenBySyncFeature: number | null | undefined;
+		const syncFeature = new FillFeature((params) => {
+			pushFillOrder(params, 'sync');
+			processIdSeenBySyncFeature = params.processId;
+		});
+		client.registerFeatures([asyncFeature, syncFeature]);
+		try {
+			await client.start();
+			const received = await receivedParams(client);
+			// Features are called in registration order, so the sync feature runs after
+			// the async feature finished.
+			assert.deepStrictEqual(received.fillOrder, ['async', 'sync']);
+			// The Node client still fills in its process id, after all features ran.
+			assert.strictEqual(processIdSeenBySyncFeature, null);
+			assert.strictEqual(received.processId, process.pid);
+			await client.stop();
+		} finally {
+			await client.dispose();
+		}
+	}).timeout(10000);
+
+	test('Fills the initialize params synchronously if no feature returns a promise', () => {
+		class TestLanguageClient extends lsclient.LanguageClient {
+			public fill(params: lsclient.InitializeParams): void | Promise<void> {
+				return this.fillInitializeParams(params);
+			}
+		}
+		const client = new TestLanguageClient('initialize-params', 'Initialize params', { module: serverModule, transport: lsclient.TransportKind.ipc }, {});
+		client.registerFeature(new FillFeature((params) => pushFillOrder(params, 'sync')));
+		const params = { processId: null, rootUri: null, capabilities: {} } as FillOrderParams;
+		const result = client.fill(params);
+		assert.strictEqual(result, undefined);
+		assert.deepStrictEqual(params.fillOrder, ['sync']);
+		assert.strictEqual(params.processId, process.pid);
+	});
+
+	test('Start fails if the initialization options function rejects', async () => {
+		const client = createClient({
+			initializationOptions: async () => {
+				await delay(10);
+				throw new Error('Computing initialization options failed');
+			}
+		});
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				await assert.rejects(client.start(), /Computing initialization options failed/);
+				assert.strictEqual(client.state, lsclient.State.StartFailed);
+				assert.strictEqual(showErrorMessage.callCount, 1);
+				assert.match(String(showErrorMessage.firstCall.args[0]), /couldn't create connection to server/);
+				await killServer(client);
+				assert.deepStrictEqual(unhandled, []);
+			});
+		} finally {
+			showErrorMessage.restore();
+			await client.dispose();
+		}
+	}).timeout(10000);
+
+	test('Start fails if a feature rejects while filling the initialize params', async () => {
+		const client = createClient();
+		const failingFeature = new FillFeature(async () => {
+			await delay(10);
+			throw new Error('Filling initialize params failed');
+		});
+		const laterFeature = new FillFeature((params) => pushFillOrder(params, 'later'));
+		client.registerFeatures([failingFeature, laterFeature]);
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				await assert.rejects(client.start(), /Filling initialize params failed/);
+				assert.strictEqual(client.state, lsclient.State.StartFailed);
+				assert.strictEqual(failingFeature.calls, 1);
+				// Features after the failing one are not called.
+				assert.strictEqual(laterFeature.calls, 0);
+				await killServer(client);
+				assert.deepStrictEqual(unhandled, []);
+			});
+		} finally {
+			showErrorMessage.restore();
+			await client.dispose();
+		}
+	}).timeout(10000);
+
+	// Restarts the server once if it exits, then gives up.
+	function createRestartingClient(clientOptions: lsclient.LanguageClientOptions = {}): lsclient.LanguageClient {
+		let closed = 0;
+		return new lsclient.LanguageClient('initialize-params', 'Initialize params', {
+			module: serverModule,
+			transport: lsclient.TransportKind.ipc,
+		}, {
+			...clientOptions,
+			errorHandler: {
+				error: () => ({ action: lsclient.ErrorAction.Continue }),
+				closed: () => ({ action: closed++ === 0 ? lsclient.CloseAction.Restart : lsclient.CloseAction.DoNotRestart, handled: true }),
+			}
+		});
+	}
+
+	function deferred(): { promise: Promise<void>; resolve: () => void } {
+		let resolve!: () => void;
+		const promise = new Promise<void>(_resolve => resolve = _resolve);
+		return { promise, resolve };
+	}
+
+	// Kills the server while the first start still prepares the initialize params. The client
+	// restarts the server, and the preparation of the first start finishes after the restart.
+	async function finishPreparingAfterRestart(client: lsclient.LanguageClient, preparing: Promise<void>, finishPreparing: () => void): Promise<void> {
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				let firstStartSettled = false;
+				const firstStart = client.start().then(() => {
+					firstStartSettled = true;
+					throw new Error('The first start should not succeed.');
+				}, (error) => {
+					firstStartSettled = true;
+					return error;
+				});
+				await preparing;
+				const running = new Promise<void>(resolve => {
+					const listener = client.onDidChangeState(event => {
+						if (event.newState === lsclient.State.Running) {
+							listener.dispose();
+							resolve();
+						}
+					});
+				});
+				client.serverProcess?.kill();
+				await running;
+				const settledBeforePreparationFinished = firstStartSettled;
+
+				finishPreparing();
+				await delay(200);
+				// The stale start must not touch the restarted client.
+				assert.strictEqual(client.state, lsclient.State.Running);
+				// The first start does not wait for its preparation once the connection closed.
+				assert.strictEqual(settledBeforePreparationFinished, true);
+				assert.match(String(await firstStart), /closed/);
+				assert.deepStrictEqual(unhandled, []);
+			});
+		} finally {
+			showErrorMessage.restore();
+		}
+	}
+
+	test('A stale start does not stop the restarted server once its initialization options resolve', async () => {
+		const preparing = deferred();
+		const release = deferred();
+		let calls = 0;
+		const client = createRestartingClient({
+			initializationOptions: async () => {
+				const call = ++calls;
+				if (call === 1) {
+					preparing.resolve();
+					await release.promise;
+				}
+				return { call };
+			}
+		});
+		try {
+			await finishPreparingAfterRestart(client, preparing.promise, release.resolve);
+			assert.deepStrictEqual((await receivedParams(client)).initializationOptions, { call: 2 });
+			await client.stop();
+		} finally {
+			await client.dispose();
+		}
+	}).timeout(10000);
+
+	test('A stale start does not call further features or stop the restarted server once a feature resolves', async () => {
+		const preparing = deferred();
+		const release = deferred();
+		const client = createRestartingClient();
+		const asyncFeature = new FillFeature(async (params) => {
+			if (asyncFeature.calls === 1) {
+				preparing.resolve();
+				await release.promise;
+			}
+			pushFillOrder(params, 'async');
+		});
+		const laterFeature = new FillFeature((params) => pushFillOrder(params, 'later'));
+		client.registerFeatures([asyncFeature, laterFeature]);
+		try {
+			await finishPreparingAfterRestart(client, preparing.promise, release.resolve);
+			assert.strictEqual(asyncFeature.calls, 2);
+			// Only the restarted start called the later feature.
+			assert.strictEqual(laterFeature.calls, 1);
+			assert.deepStrictEqual((await receivedParams(client)).fillOrder, ['async', 'later']);
+			await client.stop();
+		} finally {
+			await client.dispose();
+		}
+	}).timeout(10000);
+
+	test('A stale start does not initialize when the close handler resolves its options and restarts', async () => {
+		const preparing = deferred();
+		let releaseOptions!: (value: { call: number }) => void;
+		let calls = 0;
+		let closedCalls = 0;
+		const client = new lsclient.LanguageClient('initialize-params', 'Initialize params', {
+			module: serverModule,
+			transport: lsclient.TransportKind.ipc,
+		}, {
+			initializationOptions: () => {
+				const call = ++calls;
+				if (call === 1) {
+					preparing.resolve();
+					return new Promise<{ call: number }>(resolve => releaseOptions = resolve);
+				}
+				return { call };
+			},
+			errorHandler: {
+				error: () => ({ action: lsclient.ErrorAction.Continue }),
+				closed: () => {
+					// Settle the pending options from inside the close handler, before the
+					// connection's closed promise has a chance to win the race.
+					if (closedCalls++ === 0) {
+						releaseOptions({ call: 1 });
+						return { action: lsclient.CloseAction.Restart, handled: true };
+					}
+					return { action: lsclient.CloseAction.DoNotRestart, handled: true };
+				}
+			}
+		});
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				const start = client.start();
+				await preparing.promise;
+				const running = new Promise<void>(resolve => {
+					const listener = client.onDidChangeState(event => {
+						if (event.newState === lsclient.State.Running) {
+							listener.dispose();
+							resolve();
+						}
+					});
+				});
+				client.serverProcess?.kill();
+				await assert.rejects(start, /closed/);
+				await running;
+				await delay(200);
+				// The stale start must not touch the restarted client.
+				assert.strictEqual(client.state, lsclient.State.Running);
+				assert.deepStrictEqual((await receivedParams(client)).initializationOptions, { call: 2 });
+				assert.deepStrictEqual(unhandled, []);
+			});
+			await client.stop();
+		} finally {
+			showErrorMessage.restore();
+			await client.dispose();
+		}
+	}).timeout(10000);
+
+	test('A stale start does not call further features while the close handler is pending', async () => {
+		const preparing = deferred();
+		const release = deferred();
+		const closeHandled = deferred();
+		const client = new lsclient.LanguageClient('initialize-params', 'Initialize params', {
+			module: serverModule,
+			transport: lsclient.TransportKind.ipc,
+		}, {
+			errorHandler: {
+				error: () => ({ action: lsclient.ErrorAction.Continue }),
+				closed: async () => {
+					await closeHandled.promise;
+					return { action: lsclient.CloseAction.DoNotRestart, handled: true };
+				}
+			}
+		});
+		const asyncFeature = new FillFeature(async () => {
+			preparing.resolve();
+			await release.promise;
+		});
+		const laterFeature = new FillFeature(() => undefined);
+		client.registerFeatures([asyncFeature, laterFeature]);
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+		try {
+			await withUnhandledRejections(async (unhandled) => {
+				const start = client.start();
+				await preparing.promise;
+				client.serverProcess?.kill();
+				await assert.rejects(start, /closed/);
+				// The close handler has not finished yet when the feature resolves.
+				release.resolve();
+				await delay(100);
+				assert.strictEqual(laterFeature.calls, 0);
+				const stopped = new Promise<void>(resolve => {
+					const listener = client.onDidChangeState(event => {
+						if (event.newState === lsclient.State.Stopped) {
+							listener.dispose();
+							resolve();
+						}
+					});
+				});
+				closeHandled.resolve();
+				await stopped;
+				assert.deepStrictEqual(unhandled, []);
+			});
+		} finally {
+			showErrorMessage.restore();
+			// Let the close handling finish, so dispose finds the client stopped.
+			closeHandled.resolve();
+			await delay(100);
+			await client.dispose();
+		}
+	}).timeout(10000);
 });
 
 suite('Server activation', () => {

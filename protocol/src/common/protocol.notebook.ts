@@ -151,14 +151,11 @@ export namespace NotebookCell {
 		if (one.kind !== two.kind) {
 			result.add('kind');
 		}
-		if (one.executionSummary !== two.executionSummary) {
+		if (!ExecutionSummary.equals(one.executionSummary, two.executionSummary)) {
 			result.add('executionSummary');
 		}
 		if ((one.metadata !== undefined || two.metadata !== undefined) && !equalsMetadata(one.metadata, two.metadata)) {
 			result.add('metadata');
-		}
-		if ((one.executionSummary !== undefined || two.executionSummary !== undefined) && !ExecutionSummary.equals(one.executionSummary, two.executionSummary)) {
-			result.add('executionSummary');
 		}
 		return result;
 	}
