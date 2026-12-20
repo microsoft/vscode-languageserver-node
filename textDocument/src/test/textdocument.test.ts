@@ -651,6 +651,15 @@ suite('Text Document Incremental Updates', () => {
 		assert.equal(document.version, 2);
 		assertValidLineNumbers(document);
 
+		// After the document ends -> after the document ends, inserting new lines
+		document = newDocument('foo\nbar');
+		TextDocument.update(document, [{ text: 'abc\n123', range: Ranges.create(5, 0, 6, 0) }], 2);
+		assert.equal(document.getText(), 'foo\nbarabc\n123');
+		assert.equal(document.version, 2);
+		assert.equal(document.lineCount, 3);
+		assert.deepEqual(document.positionAt(document.getText().length), Positions.create(2, 3));
+		assertValidLineNumbers(document);
+
 		// Before the document starts -> after the document ends
 		document = newDocument('foo\nbar');
 		TextDocument.update(document, [{ text: 'entirely new content', range: Ranges.create(-1, 1, 2, 10000) }], 2);
