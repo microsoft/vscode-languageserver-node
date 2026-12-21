@@ -18,7 +18,7 @@ import { Message, NotificationMessage } from '../../common/messages';
 class FailingWritableStream {
 	private errorListeners: ((error: any) => any)[] = [];
 	private closeListeners: (() => any)[] = [];
-	private pending: { reject: (error: any) => void } | undefined;
+	private pending: { resolve: () => void; reject: (error: any) => void } | undefined;
 	private waiters: (() => void)[] = [];
 
 	public onError(listener: (error: any) => any): { dispose: () => any } {
@@ -32,8 +32,8 @@ class FailingWritableStream {
 	}
 
 	public write(_data: string | Uint8Array): Promise<void> {
-		return new Promise<void>((_resolve, reject) => {
-			this.pending = { reject };
+		return new Promise<void>((resolve, reject) => {
+			this.pending = { resolve, reject };
 			const waiter = this.waiters.shift();
 			waiter?.();
 		});
@@ -56,6 +56,13 @@ class FailingWritableStream {
 		const pending = this.pending;
 		this.pending = undefined;
 		pending?.reject(error);
+	}
+
+	/** Resolves the pending write without an error. */
+	public succeed(): void {
+		const pending = this.pending;
+		this.pending = undefined;
+		pending?.resolve();
 	}
 
 	/** Reports an error on the stream. */
@@ -144,6 +151,45 @@ suite('WriteableStreamMessageWriter', () => {
 
 		assert.strictEqual(errors.length, 2, 'each failed write should be reported exactly once');
 		assertReportedWithContext(errors);
+	});
+
+	test('a stream error during a write that succeeds is still reported', async () => {
+		const stream = new FailingWritableStream();
+		const writer = new WriteableStreamMessageWriter(stream as any);
+		const errors: unknown[] = [];
+		writer.onError(([error]: [Error, Message | undefined, number | undefined]) => { errors.push(error); });
+
+		const written = writer.write(notification(1));
+		// A message is written as headers and then body, so the stream sees two writes.
+		await stream.waitForWrite();
+		// An error the stream reports on its own while the write is in flight, not the write's
+		// own failure: both parts still succeed.
+		stream.emitError(pipeError('ECONNRESET'));
+		stream.succeed();
+		await stream.waitForWrite();
+		stream.succeed();
+		await written;
+
+		assert.strictEqual(errors.length, 1, 'an error that is not the write failure should not be dropped');
+	});
+
+	test('an error the write already accounted for does not swallow a later one', async () => {
+		const stream = new FailingWritableStream();
+		const writer = new WriteableStreamMessageWriter(stream as any);
+		const errors = collect(writer);
+
+		// The event arrives first and the write reports the same failure afterwards.
+		const failed = pipeError('EPIPE');
+		const written = writer.write(notification(1)).catch(() => {});
+		await stream.waitForWrite();
+		stream.emitError(failed);
+		stream.reject(failed);
+		await written;
+		assert.strictEqual(errors.length, 1);
+
+		// A later, independent error with the same code must still be reported.
+		stream.emitError(pipeError('EPIPE'));
+		assert.strictEqual(errors.length, 2, 'the later error should be reported on its own');
 	});
 
 	test('a stream error outside a write is still reported', () => {
