@@ -283,7 +283,7 @@ export class NotebookDocuments<T extends { uri: DocumentUri }> {
 				}
 				if (changedCells.data !== undefined) {
 					const cellUpdates: Map<string, NotebookCell> = new Map(changedCells.data.map(cell => [cell.document, cell]));
-					for (let i = 0; i <= notebookDocument.cells.length; i++) {
+					for (let i = 0; i < notebookDocument.cells.length; i++) {
 						const change = cellUpdates.get(notebookDocument.cells[i].document);
 						if (change !== undefined) {
 							const old = notebookDocument.cells.splice(i, 1, change);
