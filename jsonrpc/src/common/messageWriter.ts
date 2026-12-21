@@ -119,6 +119,7 @@ export class WriteableStreamMessageWriter extends AbstractMessageWriter implemen
 	private writable: RAL.WritableStream;
 	private options: ResolvedMessageWriterOptions;
 	private errorCount: number;
+	private pendingWrites: number;
 	private writeSemaphore: Semaphore<void>;
 
 	public constructor(writable: RAL.WritableStream, options?: RAL.MessageBufferEncoding | MessageWriterOptions) {
@@ -126,8 +127,18 @@ export class WriteableStreamMessageWriter extends AbstractMessageWriter implemen
 		this.writable = writable;
 		this.options = ResolvedMessageWriterOptions.fromOptions(options);
 		this.errorCount = 0;
+		this.pendingWrites = 0;
 		this.writeSemaphore = new Semaphore(1);
-		this.writable.onError((error: any) => this.fireError(error));
+		this.writable.onError((error: any) => {
+			// A write that fails reports the same error through its own callback, together with
+			// the message and a count. Forwarding the stream event as well reports one failure
+			// twice, and the first report has no count, which the default error handler treats
+			// as an unknown error and answers with Shutdown.
+			// See https://github.com/microsoft/vscode-languageserver-node/issues/1919
+			if (this.pendingWrites === 0) {
+				this.fireError(error);
+			}
+		});
 		this.writable.onClose(() => this.fireClose());
 	}
 
@@ -153,12 +164,15 @@ export class WriteableStreamMessageWriter extends AbstractMessageWriter implemen
 	}
 
 	private async doWrite(msg: Message, headers: string[], data: Uint8Array): Promise<void> {
+		this.pendingWrites++;
 		try {
 			await this.writable.write(headers.join(''), 'ascii');
 			return await this.writable.write(data);
 		} catch (error) {
 			this.handleError(error, msg);
 			return Promise.reject(error);
+		} finally {
+			this.pendingWrites--;
 		}
 	}
 
