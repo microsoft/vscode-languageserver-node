@@ -130,7 +130,7 @@ export class WriteableStreamMessageWriter extends AbstractMessageWriter implemen
 	private options: ResolvedMessageWriterOptions;
 	private errorCount: number;
 	private pendingWrites: number;
-	private reportedWriteError: any | undefined;
+	private reportedFailures: any[];
 	private writeSemaphore: Semaphore<void>;
 
 	public constructor(writable: RAL.WritableStream, options?: RAL.MessageBufferEncoding | MessageWriterOptions) {
@@ -139,7 +139,7 @@ export class WriteableStreamMessageWriter extends AbstractMessageWriter implemen
 		this.options = ResolvedMessageWriterOptions.fromOptions(options);
 		this.errorCount = 0;
 		this.pendingWrites = 0;
-		this.reportedWriteError = undefined;
+		this.reportedFailures = [];
 		this.writeSemaphore = new Semaphore(1);
 		this.writable.onError((error: any) => {
 			// A write that fails reports the same error through its own callback, together with
@@ -152,8 +152,12 @@ export class WriteableStreamMessageWriter extends AbstractMessageWriter implemen
 			if (this.pendingWrites > 0) {
 				return;
 			}
-			if (this.reportedWriteError !== undefined && isSameFailure(this.reportedWriteError, error)) {
-				this.reportedWriteError = undefined;
+			const reported = this.reportedFailures.findIndex((failure) => isSameFailure(failure, error));
+			if (reported !== -1) {
+				// This stream event belongs to a failure the write already reported. Later writes
+				// may have reported their own failures in the meantime, so every one of them stays
+				// remembered until its event arrives.
+				this.reportedFailures.splice(reported, 1);
 				return;
 			}
 			this.fireError(error);
@@ -183,7 +187,6 @@ export class WriteableStreamMessageWriter extends AbstractMessageWriter implemen
 	}
 
 	private async doWrite(msg: Message, headers: string[], data: Uint8Array): Promise<void> {
-		this.reportedWriteError = undefined;
 		this.pendingWrites++;
 		try {
 			await this.writable.write(headers.join(''), 'ascii');
@@ -198,7 +201,11 @@ export class WriteableStreamMessageWriter extends AbstractMessageWriter implemen
 
 	private handleError(error: any, msg: Message): void {
 		this.errorCount++;
-		this.reportedWriteError = error;
+		this.reportedFailures.push(error);
+		// A stream that never emits the matching event must not grow this without bound.
+		if (this.reportedFailures.length > 16) {
+			this.reportedFailures.shift();
+		}
 		this.fireError(error, msg, this.errorCount);
 	}
 
