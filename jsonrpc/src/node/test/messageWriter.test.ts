@@ -46,10 +46,20 @@ class FailingWritableStream {
 		for (const listener of this.closeListeners) { listener(); }
 	}
 
+	/** The stream reports the failure first, then the write is rejected. */
 	public fail(error: any): void {
 		for (const listener of this.errorListeners) { listener(error); }
 		this.pending?.reject(error);
 		this.pending = undefined;
+	}
+
+	/** The write is rejected first and the stream reports the failure afterwards. */
+	public async failRejectFirst(error: any): Promise<void> {
+		const pending = this.pending;
+		this.pending = undefined;
+		pending?.reject(error);
+		await new Promise((resolve) => setImmediate(resolve));
+		for (const listener of this.errorListeners) { listener(error); }
 	}
 }
 
@@ -74,6 +84,25 @@ suite('WriteableStreamMessageWriter', () => {
 		assert.strictEqual(errors.length, 1, 'the same failure should not be reported twice');
 		assert.notStrictEqual(errors[0].message, undefined, 'the report should name the message that failed');
 		assert.strictEqual(errors[0].count, 1, 'the report should carry the error count');
+	});
+
+	test('a stream error that follows the rejected write is not reported twice', async () => {
+		const stream = new FailingWritableStream();
+		const writer = new WriteableStreamMessageWriter(stream as any);
+		const errors: { message: Message | undefined; count: number | undefined }[] = [];
+		writer.onError(([_error, message, count]: [Error, Message | undefined, number | undefined]) => { errors.push({ message, count }); });
+
+		// A Node writable can finish destroying asynchronously, so the write rejects before the
+		// stream emits its error event.
+		const failed = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+		const written = writer.write(notification(1)).catch(() => {});
+		await stream.started;
+		await stream.failRejectFirst(failed);
+		await written;
+
+		assert.strictEqual(errors.length, 1, 'the same failure should not be reported twice');
+		assert.notStrictEqual(errors[0].message, undefined, 'the report should name the message that failed');
+		assert.strictEqual(errors[0].count, 1);
 	});
 
 	test('a stream error outside a write is still reported', async () => {
