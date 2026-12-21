@@ -114,12 +114,23 @@ namespace ResolvedMessageWriterOptions {
 	}
 }
 
+// Node reports the failure of a write on the stream and on the write callback. The stream may
+// hand over the same Error instance or a new one with the same code, so both are recognised.
+function isSameFailure(reported: any, error: any): boolean {
+	if (reported === error) {
+		return true;
+	}
+	const reportedCode = reported?.code;
+	return typeof reportedCode === 'string' && reportedCode === error?.code;
+}
+
 export class WriteableStreamMessageWriter extends AbstractMessageWriter implements MessageWriter {
 
 	private writable: RAL.WritableStream;
 	private options: ResolvedMessageWriterOptions;
 	private errorCount: number;
 	private pendingWrites: number;
+	private reportedWriteError: any | undefined;
 	private writeSemaphore: Semaphore<void>;
 
 	public constructor(writable: RAL.WritableStream, options?: RAL.MessageBufferEncoding | MessageWriterOptions) {
@@ -128,16 +139,24 @@ export class WriteableStreamMessageWriter extends AbstractMessageWriter implemen
 		this.options = ResolvedMessageWriterOptions.fromOptions(options);
 		this.errorCount = 0;
 		this.pendingWrites = 0;
+		this.reportedWriteError = undefined;
 		this.writeSemaphore = new Semaphore(1);
 		this.writable.onError((error: any) => {
 			// A write that fails reports the same error through its own callback, together with
 			// the message and a count. Forwarding the stream event as well reports one failure
-			// twice, and the first report has no count, which the default error handler treats
-			// as an unknown error and answers with Shutdown.
+			// twice, and the report without a count makes the default error handler answer with
+			// Shutdown. The stream can emit the error before the write is rejected or after it,
+			// so both orders are covered: while a write is in flight, and once for the failure
+			// that write already reported.
 			// See https://github.com/microsoft/vscode-languageserver-node/issues/1919
-			if (this.pendingWrites === 0) {
-				this.fireError(error);
+			if (this.pendingWrites > 0) {
+				return;
 			}
+			if (this.reportedWriteError !== undefined && isSameFailure(this.reportedWriteError, error)) {
+				this.reportedWriteError = undefined;
+				return;
+			}
+			this.fireError(error);
 		});
 		this.writable.onClose(() => this.fireClose());
 	}
@@ -164,6 +183,7 @@ export class WriteableStreamMessageWriter extends AbstractMessageWriter implemen
 	}
 
 	private async doWrite(msg: Message, headers: string[], data: Uint8Array): Promise<void> {
+		this.reportedWriteError = undefined;
 		this.pendingWrites++;
 		try {
 			await this.writable.write(headers.join(''), 'ascii');
@@ -178,6 +198,7 @@ export class WriteableStreamMessageWriter extends AbstractMessageWriter implemen
 
 	private handleError(error: any, msg: Message): void {
 		this.errorCount++;
+		this.reportedWriteError = error;
 		this.fireError(error, msg, this.errorCount);
 	}
 
