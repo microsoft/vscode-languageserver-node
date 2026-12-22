@@ -76,4 +76,35 @@ suite('Notebook documents', () => {
 		assert.strictEqual(notebooks.findNotebookDocumentForCell(CELL_2_URI), undefined);
 		assert.deepStrictEqual(notebooks.getNotebookCell(CELL_1_URI), cell1);
 	});
+
+	test('A data change for an unknown cell does not drop the rest of the change', async () => {
+		const notebooks = new NotebookDocuments(TextDocument);
+		notebooks.listen(server);
+		const changeEvent = new Promise<NotebookDocumentChangeEvent>(resolve => {
+			notebooks.onDidChange(resolve);
+		});
+
+		const cell1: NotebookCell = { kind: NotebookCellKind.Code, document: CELL_1_URI };
+		const changedCell1: NotebookCell = { kind: NotebookCellKind.Code, document: CELL_1_URI, metadata: { tag: 'changed' } };
+		const unknownCell: NotebookCell = { kind: NotebookCellKind.Code, document: CELL_2_URI, metadata: { tag: 'unknown' } };
+		void client.sendNotification(DidOpenNotebookDocumentNotification.type, {
+			notebookDocument: { uri: NOTEBOOK_URI, notebookType: 'jupyter-notebook', version: 1, cells: [cell1] },
+			cellTextDocuments: [mockCellTextDocument(CELL_1_URI)]
+		});
+		void client.sendNotification(DidChangeNotebookDocumentNotification.type, {
+			notebookDocument: { uri: NOTEBOOK_URI, version: 2 },
+			change: {
+				cells: {
+					data: [changedCell1, unknownCell],
+					textContent: [{ document: { uri: CELL_1_URI, version: 2 }, changes: [{ text: 'print(1)' }] }]
+				}
+			}
+		});
+
+		const event = await changeEvent;
+		assert.deepStrictEqual(event.cells?.changed.data, [{ old: cell1, new: changedCell1 }]);
+		assert.deepStrictEqual(event.cells?.changed.textContent, [changedCell1]);
+		assert.deepStrictEqual(notebooks.getNotebookDocument(NOTEBOOK_URI)?.cells, [changedCell1]);
+		assert.strictEqual(notebooks.getCellTextDocument(changedCell1)?.getText(), 'print(1)');
+	});
 });
