@@ -15,7 +15,21 @@
 		"*"
 	],
 	"main": "./extension.js",
-	"contributes": {},
+	"contributes": {
+		"configuration": {
+			"properties": {
+				"testTrace.trace.server": {
+					"type": "string"
+				},
+				"testTrace.lsp.tracing": {
+					"type": [
+						"string",
+						"object"
+					]
+				}
+			}
+		}
+	},
 	"scripts": {
 		"clean": "rimraf lib",
 		"compile": "tsc -b ./tsconfig.json",

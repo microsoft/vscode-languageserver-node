@@ -352,6 +352,62 @@ suite('Server output', () => {
 	});
 });
 
+suite('Trace configuration', () => {
+
+	const traceServer = 'testTrace.trace.server';
+	const lspTracing = 'testTrace.lsp.tracing';
+
+	let outputChannel: vscode.LogOutputChannel;
+
+	async function updateSetting(name: string, value: any): Promise<void> {
+		await vscode.workspace.getConfiguration().update(name, value, vscode.ConfigurationTarget.Global);
+	}
+
+	async function getTrace(clientOptions: lsclient.LanguageClientOptions): Promise<{ trace: lsclient.Trace; format: lsclient.TraceFormat }> {
+		const serverOptions: lsclient.ServerOptions = {
+			module: path.join(__dirname, './servers/nullServer.js'),
+			transport: lsclient.TransportKind.ipc,
+		};
+		// The setting is only consulted when the log level of the channel is `Trace`.
+		const traceOutputChannel = Object.create(outputChannel, { logLevel: { value: vscode.LogLevel.Trace } });
+		const client = new lsclient.LanguageClient('testTrace', 'Test Trace Language Server', serverOptions, { ...clientOptions, traceOutputChannel });
+		await client.start();
+		const result = { trace: (client as any)._trace, format: (client as any)._traceFormat };
+		await client.stop();
+		return result;
+	}
+
+	suiteSetup(() => {
+		outputChannel = vscode.window.createOutputChannel('Trace configuration', { log: true });
+	});
+
+	suiteTeardown(() => {
+		outputChannel.dispose();
+	});
+
+	teardown(async () => {
+		await updateSetting(traceServer, undefined);
+		await updateSetting(lspTracing, undefined);
+	});
+
+	test('Uses <id>.trace.server by default', async () => {
+		await updateSetting(traceServer, 'verbose');
+		await updateSetting(lspTracing, 'compact');
+		assert.deepStrictEqual(await getTrace({}), { trace: lsclient.Trace.Verbose, format: lsclient.TraceFormat.Text });
+	}).timeout(20000);
+
+	test('Uses the setting provided by the client options', async () => {
+		await updateSetting(traceServer, 'verbose');
+		await updateSetting(lspTracing, 'compact');
+		assert.deepStrictEqual(await getTrace({ traceConfigurationSection: lspTracing }), { trace: lsclient.Trace.Compact, format: lsclient.TraceFormat.Text });
+	}).timeout(20000);
+
+	test('Supports verbosity and format in the provided setting', async () => {
+		await updateSetting(lspTracing, { verbosity: 'verbose', format: 'json' });
+		assert.deepStrictEqual(await getTrace({ traceConfigurationSection: lspTracing }), { trace: lsclient.Trace.Verbose, format: lsclient.TraceFormat.JSON });
+	}).timeout(20000);
+});
+
 suite('Socket transport', () => {
 
 	test('Uses an OS-assigned port when transport.port is 0', async () => {
