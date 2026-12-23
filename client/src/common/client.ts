@@ -359,6 +359,12 @@ export type LanguageClientOptions = {
 	outputChannel?: LogOutputChannel;
 	outputChannelName?: string;
 	traceOutputChannel?: LogOutputChannel;
+	/**
+	 * The name of the setting that controls how much detail is traced, for
+	 * example `mylang.lsp.tracing`. Defaults to `<id>.trace.server`, where
+	 * `<id>` is the id of the client, if omitted.
+	 */
+	traceConfigurationSection?: string;
 	revealOutputChannelOn?: RevealOutputChannelOn;
 	/**
 	 * The encoding use to read stdout and stderr. Defaults
@@ -412,6 +418,7 @@ type ResolvedClientOptions = {
 	synchronize: SynchronizeOptions;
 	diagnosticCollectionName?: string;
 	outputChannelName: string;
+	traceConfigurationSection: string;
 	revealOutputChannelOn: RevealOutputChannelOn;
 	stdioEncoding: string;
 	initializationOptions?: any | (() => any | Promise<any>);
@@ -723,6 +730,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			synchronize: clientOptions.synchronize ?? {},
 			diagnosticCollectionName: clientOptions.diagnosticCollectionName,
 			outputChannelName: clientOptions.outputChannelName ?? this._name,
+			traceConfigurationSection: clientOptions.traceConfigurationSection ?? `${this._id}.trace.server`,
 			revealOutputChannelOn: clientOptions.revealOutputChannelOn ?? RevealOutputChannelOn.Error,
 			stdioEncoding: clientOptions.stdioEncoding ?? 'utf8',
 			initializationOptions: clientOptions.initializationOptions,
@@ -1977,22 +1985,23 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 	}
 
 	private refreshTrace(connection: Connection, sendNotification: boolean = false): void {
-		const config = Workspace.getConfiguration(this._id);
+		const config = Workspace.getConfiguration();
+		const section = this._clientOptions.traceConfigurationSection;
 		let trace: Trace = this._traceLogLevel !== LogLevel.Trace ? Trace.Off : Trace.Messages;
 		let traceFormat: TraceFormat = TraceFormat.Text;
 		if (config && trace !== Trace.Off) {
-			const traceConfig = config.get('trace.server', 'messages');
+			const traceConfig = config.get(section, 'messages');
 			if (typeof traceConfig === 'string') {
 				trace = Trace.fromString(traceConfig);
 				if (trace === Trace.Off) {
 					trace = Trace.Messages;
 				}
 			} else {
-				trace = Trace.fromString(config.get('trace.server.verbosity', 'messages'));
+				trace = Trace.fromString(config.get(`${section}.verbosity`, 'messages'));
 				if (trace === Trace.Off) {
 					trace = Trace.Messages;
 				}
-				traceFormat = TraceFormat.fromString(config.get('trace.server.format', 'text'));
+				traceFormat = TraceFormat.fromString(config.get(`${section}.format`, 'text'));
 			}
 		}
 		this._trace = trace;
