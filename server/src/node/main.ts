@@ -4,7 +4,7 @@
  * ------------------------------------------------------------------------------------------ */
 /// <reference path="../../typings/thenable.d.ts" preserve="true"/>
 
-import { inspect } from 'node:util';
+import { format, inspect } from 'node:util';
 
 import * as Is from '../common/utils/is';
 import { Connection, _, _Connection, Features, WatchDog, createConnection as createCommonConnection } from '../common/server';
@@ -268,22 +268,18 @@ function _createConnection<PConsole = _, PTracer = _, PTelemetry = _, PClient = 
 }
 
 function patchConsole(logger: Logger): undefined {
-	function serialize(args: unknown[]) {
-		return args.map(arg => typeof arg === 'string' ? arg : inspect(arg)).join(' ');
-	}
-
 	const counters = new Map<string, number>();
 
 	console.assert = function assert(assertion, ...args) {
 		if (assertion) {
 			return;
 		}
-		if (args.length === 0) {
-			logger.error('Assertion failed');
+		if (typeof args[0] === 'string') {
+			args[0] = `Assertion failed: ${args[0]}`;
 		} else {
-			const [message, ...rest] = args;
-			logger.error(`Assertion failed: ${message} ${serialize(rest)}`);
+			args.unshift('Assertion failed');
 		}
+		logger.error(format(...args));
 	};
 
 	console.count = function count(label = 'default') {
@@ -291,47 +287,47 @@ function patchConsole(logger: Logger): undefined {
 		let counter = counters.get(message) ?? 0;
 		counter += 1;
 		counters.set(message, counter);
-		logger.log(`${message}: ${message}`);
+		logger.log(`${message}: ${counter}`);
 	};
 
-	console.countReset = function countReset(label) {
-		if (label === undefined) {
-			counters.clear();
-		} else {
-			counters.delete(String(label));
-		}
+	console.countReset = function countReset(label = 'default') {
+		counters.delete(String(label));
 	};
 
 	console.debug = function debug(...args) {
-		logger.log(serialize(args));
+		logger.log(format(...args));
 	};
 
 	console.dir = function dir(arg, options){
 		logger.log(inspect(arg, options));
 	};
 
+	console.dirxml = function dirxml(...args) {
+		logger.log(format(...args));
+	};
+
 	console.log = function log(...args) {
-		logger.log(serialize(args));
+		logger.log(format(...args));
 	};
 
 	console.error = function error(...args){
-		logger.error(serialize(args));
+		logger.error(format(...args));
 	};
 
 	console.trace = function trace(...args) {
 		const stack = new Error().stack!.replace(/(.+\n){2}/, '');
 		let message = 'Trace';
 		if (args.length !== 0) {
-			message += `: ${serialize(args)}`;
+			message += `: ${format(...args)}`;
 		}
 		logger.log(`${message}\n${stack}`);
 	};
 
 	console.warn = function warn(...args) {
-		logger.warn(serialize(args));
+		logger.warn(format(...args));
 	};
 
 	console.info = function info(...args) {
-		logger.info(serialize(args));
+		logger.info(format(...args));
 	};
 }
