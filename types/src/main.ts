@@ -4321,7 +4321,8 @@ export namespace InlineValueEvaluatableExpression {
 	export function is(value: InlineValue | undefined | null): value is InlineValueEvaluatableExpression {
 		const candidate = value as InlineValueEvaluatableExpression;
 		return candidate !== undefined && candidate !== null && Range.is(candidate.range)
-			&& (Is.string(candidate.expression) || candidate.expression === undefined);
+			&& (Is.string(candidate.expression) || candidate.expression === undefined)
+			&& !InlineValueText.is(value) && !InlineValueVariableLookup.is(value);
 	}
 }
 
