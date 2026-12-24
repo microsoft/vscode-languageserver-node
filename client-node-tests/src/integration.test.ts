@@ -4077,8 +4077,10 @@ suite('delayOpenNotifications', () => {
 			const document = await vscode.workspace.openTextDocument(vscode.Uri.parse(`${scheme}:///hidden.txt`));
 			assert.strictEqual(vscode.window.visibleTextEditors.some((editor) => editor.document === document), false);
 			const originalVersion = document.version;
+			const closed = await vscode.workspace.openTextDocument(vscode.Uri.parse(`${scheme}:///closed.txt`));
 
 			await startClient(true, [{ scheme }]);
+			await sendDidClose(closed);
 			const changeSent = new Promise<void>((resolve) => {
 				listener = client.getFeature(lsclient.DidChangeTextDocumentNotification.method).onNotificationSent((event) => {
 					if (event.textDocument === document) {
@@ -4091,8 +4093,9 @@ suite('delayOpenNotifications', () => {
 			await changeSent;
 			assert.notStrictEqual(document.version, originalVersion);
 
-			const notifications = (await client.sendRequest(GetNotificationsRequest.type))
-				.filter((n) => n.params?.textDocument.uri === document.uri.toString());
+			const received = await client.sendRequest(GetNotificationsRequest.type);
+			assert.deepStrictEqual(received.filter((n) => n.params?.textDocument.uri === closed.uri.toString()), []);
+			const notifications = received.filter((n) => n.params?.textDocument.uri === document.uri.toString());
 			assert.deepStrictEqual(notifications.map((n) => n.method), ['textDocument/didOpen', 'textDocument/didChange']);
 			const [openNotification, changeNotification] = notifications;
 
