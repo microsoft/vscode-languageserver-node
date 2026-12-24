@@ -130,7 +130,7 @@ export class DidOpenTextDocumentFeature extends TextDocumentEventFeature<DidOpen
 					});
 					this._syncedDocuments.set(uri, textDocument);
 				} else {
-					this._pendingOpenNotifications.set(uri, textDocument);
+					this._pendingOpenNotifications.set(uri, new TextDocumentSnapshot(textDocument));
 				}
 			}
 		});

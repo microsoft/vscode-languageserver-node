@@ -4062,6 +4062,55 @@ suite('delayOpenNotifications', () => {
 		assert.ok(textDoc.validateRange(rangeOfLine3word!).isEqual(rangeOfLine3word!));
 	});
 
+	test('didOpen preserves the initial text and version of a hidden document open at startup', async () => {
+		// See https://github.com/microsoft/vscode-languageserver-node/issues/1990
+		const scheme = 'delayed-open-edit-test';
+		const originalText = 'original';
+		let listener: vscode.Disposable | undefined;
+		let content = originalText;
+		const contentChanged = new vscode.EventEmitter<vscode.Uri>();
+		const contentProvider = vscode.workspace.registerTextDocumentContentProvider(scheme, {
+			onDidChange: contentChanged.event,
+			provideTextDocumentContent: () => content
+		});
+		try {
+			const document = await vscode.workspace.openTextDocument(vscode.Uri.parse(`${scheme}:///hidden.txt`));
+			assert.strictEqual(vscode.window.visibleTextEditors.some((editor) => editor.document === document), false);
+			const originalVersion = document.version;
+			const closed = await vscode.workspace.openTextDocument(vscode.Uri.parse(`${scheme}:///closed.txt`));
+
+			await startClient(true, [{ scheme }]);
+			await sendDidClose(closed);
+			const changeSent = new Promise<void>((resolve) => {
+				listener = client.getFeature(lsclient.DidChangeTextDocumentNotification.method).onNotificationSent((event) => {
+					if (event.textDocument === document) {
+						resolve();
+					}
+				});
+			});
+			content = 'original edited';
+			contentChanged.fire(document.uri);
+			await changeSent;
+			assert.notStrictEqual(document.version, originalVersion);
+
+			const received = await client.sendRequest(GetNotificationsRequest.type);
+			assert.deepStrictEqual(received.filter((n) => n.params?.textDocument.uri === closed.uri.toString()), []);
+			const notifications = received.filter((n) => n.params?.textDocument.uri === document.uri.toString());
+			assert.deepStrictEqual(notifications.map((n) => n.method), ['textDocument/didOpen', 'textDocument/didChange']);
+			const [openNotification, changeNotification] = notifications;
+
+			const openTextDoc = openNotification.params.textDocument as proto.TextDocumentItem;
+			assert.strictEqual(openTextDoc.version, originalVersion);
+			assert.strictEqual(openTextDoc.text, originalText);
+
+			assert.strictEqual(changeNotification.params.textDocument.version, document.version);
+		} finally {
+			listener?.dispose();
+			contentProvider.dispose();
+			contentChanged.dispose();
+		}
+	});
+
 	test('hidden documents are opened at startup when delayOpenNotifications=false', async () => {
 		const scheme = 'delayed-open-test';
 		const contentProvider = vscode.workspace.registerTextDocumentContentProvider(scheme, {
