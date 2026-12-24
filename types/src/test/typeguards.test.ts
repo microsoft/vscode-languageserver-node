@@ -7,6 +7,7 @@
 import * as assert from 'assert';
 import {
 	integer, uinteger, Range, Position, Hover, MarkedString, TextEdit, ColorPresentation, FoldingRange, Location, DiagnosticRelatedInformation, Diagnostic, Command,
+	InlineValueText, InlineValueVariableLookup, InlineValueEvaluatableExpression,
 	WorkspaceChange, WorkspaceEdit, TextDocumentEdit, TextDocumentIdentifier, VersionedTextDocumentIdentifier, OptionalVersionedTextDocumentIdentifier, TextDocumentItem,
 	CodeActionContext, CodeLens, FormattingOptions, DocumentLink, InlineValueContext, TextDocument
 } from '../main';
@@ -317,6 +318,37 @@ suite('Type guards', () => {
 				const invalid = { ...operation, options: null };
 				assert.strictEqual(WorkspaceEdit.is({ documentChanges: [invalid] }), false);
 				assert.strictEqual(WorkspaceEdit.is({ documentChanges: [{ ...documentEdit, ...invalid }] }), false);
+			}
+		});
+	});
+	suite('InlineValue', () => {
+		const range = Range.create(0, 0, 0, 1);
+		test('InlineValueText', () => {
+			const value = InlineValueText.create(range, '42');
+			assert.strictEqual(InlineValueText.is(value), true);
+			assert.strictEqual(InlineValueVariableLookup.is(value), false);
+			assert.strictEqual(InlineValueEvaluatableExpression.is(value), false);
+		});
+		test('InlineValueVariableLookup', () => {
+			for (const value of [InlineValueVariableLookup.create(range, 'x', true), InlineValueVariableLookup.create(range, undefined, false)]) {
+				assert.strictEqual(InlineValueText.is(value), false);
+				assert.strictEqual(InlineValueVariableLookup.is(value), true);
+				assert.strictEqual(InlineValueEvaluatableExpression.is(value), false);
+			}
+		});
+		test('InlineValueEvaluatableExpression', () => {
+			const withUnknownProperty = { range, unknown: true };
+			for (const value of [InlineValueEvaluatableExpression.create(range, 'x + 1'), InlineValueEvaluatableExpression.create(range, undefined), { range }, withUnknownProperty]) {
+				assert.strictEqual(InlineValueText.is(value), false);
+				assert.strictEqual(InlineValueVariableLookup.is(value), false);
+				assert.strictEqual(InlineValueEvaluatableExpression.is(value), true);
+			}
+		});
+		test('null and undefined', () => {
+			for (const value of [null, undefined]) {
+				assert.strictEqual(InlineValueText.is(value), false);
+				assert.strictEqual(InlineValueVariableLookup.is(value), false);
+				assert.strictEqual(InlineValueEvaluatableExpression.is(value), false);
 			}
 		});
 	});
