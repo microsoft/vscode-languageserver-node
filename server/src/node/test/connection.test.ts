@@ -10,7 +10,8 @@ import { Duplex } from 'stream';
 import {
 	InitializeParams, InitializeRequest, InitializeResult, createConnection, DidChangeConfigurationNotification,
 	DidChangeConfigurationParams, Connection, DeclarationRequest, DeclarationParams, ProgressToken, WorkDoneProgress,
-	LocationLink, WorkDoneProgressReporter, NotificationType0, NotificationType
+	LocationLink, WorkDoneProgressReporter, NotificationType0, NotificationType, BulkUnregistration, DefinitionRequest,
+	HoverRequest, RegistrationRequest, UnregistrationRequest
 } from '../main';
 
 class TestStream extends Duplex {
@@ -279,5 +280,54 @@ suite('Connection Tests', () => {
 			return new Promise<never>(() => {});
 		});
 		void clientConnection.sendRequest(DeclarationRequest.type, progressParams);
+	});
+
+	suite('Bulk unregistration', () => {
+		let registered: string[];
+		let unregistered: string[][];
+		let bulk: BulkUnregistration;
+
+		setup(() => {
+			registered = [];
+			unregistered = [];
+			bulk = BulkUnregistration.create();
+			clientConnection.onRequest(RegistrationRequest.type, (params) => {
+				registered.push(...params.registrations.map(registration => registration.id));
+			});
+			clientConnection.onRequest(UnregistrationRequest.type, (params) => {
+				unregistered.push(params.unregisterations.map(unregistration => unregistration.id));
+			});
+		});
+
+		const registerHover = (language: string) => serverConnection.client.register(bulk, HoverRequest.type, { documentSelector: [{ language }] });
+		const registerDefinition = () => serverConnection.client.register(bulk, DefinitionRequest.type, { documentSelector: null });
+		// Requests are answered in order, so all earlier unregister requests are settled afterwards.
+		const settle = () => serverConnection.sendRequest(UnregistrationRequest.type, { unregisterations: [] }).then(() => unregistered.pop());
+
+		test('dispose unregisters all registrations of a method', async () => {
+			await registerHover('bat');
+			await registerDefinition();
+			await registerHover('css');
+			bulk.dispose();
+			await settle();
+			await registerHover('php');
+			bulk.dispose();
+			await settle();
+			const [bat, definition, css, php] = registered;
+			assert.deepStrictEqual(unregistered, [[bat, definition, css], [php]]);
+		});
+
+		test('disposeSingle unregisters all registrations of a method', async () => {
+			await registerHover('bat');
+			await registerDefinition();
+			await registerHover('css');
+			const [bat, definition, css] = registered;
+			assert.strictEqual(bulk.disposeSingle(HoverRequest.type), true);
+			await settle();
+			assert.strictEqual(bulk.disposeSingle(HoverRequest.type), false);
+			bulk.dispose();
+			await settle();
+			assert.deepStrictEqual(unregistered, [[bat, css], [definition]]);
+		});
 	});
 });
