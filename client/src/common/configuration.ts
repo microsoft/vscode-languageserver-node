@@ -232,7 +232,8 @@ export class SyncConfigurationFeature implements DynamicFeature<DidChangeConfigu
 		};
 		const middleware = this._client.middleware.workspace?.didChangeConfiguration;
 		(middleware ? middleware(sections, didChangeConfiguration) : didChangeConfiguration(sections)).catch((error) => {
-			this._client.error(`Sending notification ${DidChangeConfigurationNotification.type.method} failed`, error);
+			// stop() can clear the feature while the notification is in flight.
+			this._client.error(`Sending notification ${DidChangeConfigurationNotification.type.method} failed`, error, !this.isCleared);
 		});
 	}
 

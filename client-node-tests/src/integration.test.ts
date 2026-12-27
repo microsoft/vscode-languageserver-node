@@ -3228,6 +3228,29 @@ suite('Server tests', () => {
 		await client.stop();
 	});
 
+	test('Stopping during a configuration notification does not show a startup error', async () => {
+		const client = new lsclient.LanguageClient('config-stop', 'Configuration Stop', {
+			module: path.join(__dirname, './servers/startStopServer.js'),
+			transport: lsclient.TransportKind.ipc
+		}, {});
+		const sandbox = sinon.createSandbox();
+		try {
+			await client.start();
+			const errorLog = sandbox.spy(client, 'error');
+			const showErrorMessage = sandbox.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+			const feature: lsclient.DynamicFeature<proto.DidChangeConfigurationRegistrationOptions> =
+				(client as any).getFeature(proto.DidChangeConfigurationNotification.method);
+			// Registration sends the initial settings. Stop before that send resumes.
+			feature.register({ id: 'config', registerOptions: { section: 'editor' } });
+			await client.stop();
+			assert.ok(errorLog.calledOnceWith('Sending notification workspace/didChangeConfiguration failed', sinon.match.instanceOf(Error)));
+			assert.strictEqual(showErrorMessage.called, false, 'stopping the client must not show an error notification');
+		} finally {
+			sandbox.restore();
+			await client.dispose();
+		}
+	});
+
 	test('Start works if the global Promise has no finally', async () => {
 		const serverOptions: lsclient.ServerOptions = {
 			module: path.join(__dirname, './servers/nullServer.js'),
