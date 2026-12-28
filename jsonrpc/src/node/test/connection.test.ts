@@ -575,6 +575,33 @@ suite('Connection', () => {
 		}
 	});
 
+	test('Disposing a connection removes only its own data listener', () => {
+		const input = new TestDuplex();
+		const otherListener = () => undefined;
+		input.on('data', otherListener);
+		const client = hostConnection.createMessageConnection(input, new TestDuplex());
+		client.listen();
+		assert.strictEqual(input.listenerCount('data'), 2);
+		client.dispose();
+		assert.deepStrictEqual(input.listeners('data'), [otherListener]);
+		assert.strictEqual(input.destroyed, false);
+	});
+
+	test('Disposing during listen releases the returned subscription once', () => {
+		let disposed = 0;
+		class Reader extends hostConnection.AbstractMessageReader {
+			public listen(): hostConnection.Disposable {
+				this.fireClose();
+				return hostConnection.Disposable.create(() => disposed++);
+			}
+		}
+		const client = hostConnection.createMessageConnection(new Reader(), new hostConnection.StreamMessageWriter(new TestDuplex()));
+		client.onClose(() => client.dispose());
+		client.listen();
+		client.dispose();
+		assert.strictEqual(disposed, 1);
+	});
+
 	test('Notify on connection dispose', (done) => {
 		const duplexStream1 = new TestDuplex('ds1');
 		const duplexStream2 = new TestDuplex('ds2');

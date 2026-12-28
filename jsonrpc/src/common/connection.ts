@@ -663,6 +663,7 @@ export function createMessageConnection(messageReader: MessageReader, messageWri
 	const notificationHandlers: Map<string, NotificationHandlerElement> = new Map();
 	const progressHandlers: Map<number | string, NotificationHandler1<any>> = new Map();
 
+	let readerSubscription: Disposable | undefined;
 	let timer: Disposable | undefined;
 	let messageQueue: MessageQueue = new LinkedMap<string, Message>();
 	let responsePromises: Map<string | number, ResponsePromise> = new Map();
@@ -1659,6 +1660,8 @@ export function createMessageConnection(messageReader: MessageReader, messageWri
 				return;
 			}
 			state = ConnectionState.Disposed;
+			readerSubscription?.dispose();
+			readerSubscription = undefined;
 			disposeEmitter.fire(undefined);
 			const error = new ResponseError(ErrorCodes.PendingResponseRejected, 'Pending response rejected since connection got disposed');
 			for (const promise of responsePromises.values()) {
@@ -1681,7 +1684,13 @@ export function createMessageConnection(messageReader: MessageReader, messageWri
 			throwIfListening();
 
 			state = ConnectionState.Listening;
-			messageReader.listen(callback);
+			const subscription = messageReader.listen(callback);
+			if (isDisposed()) {
+				// A reader can synchronously signal close during listen.
+				subscription?.dispose();
+			} else {
+				readerSubscription = subscription;
+			}
 		},
 		inspect: (): void => {
 			RAL().console.log('inspect');
