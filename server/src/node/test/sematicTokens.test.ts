@@ -49,6 +49,31 @@ suite('Semantic token tests', () => {
 		assert.ok(edit.data === undefined || edit.data.length === 0);
 	});
 
+	test('A stale result from the same clock tick gets a full response', () => {
+		const now = Date.now;
+		const time = now();
+		Date.now = () => time;
+		try {
+			const builder = new SemanticTokensBuilder();
+			builder.push(0, 0, 5, 1, 0);
+			const first = builder.build();
+
+			builder.previousResult(first.resultId!);
+			builder.push(0, 4, 5, 2, 0);
+			const second = builder.buildEdits();
+			assert.ok('edits' in second, 'the current result can be updated with a delta');
+
+			// The client still holds the first result, not the second one.
+			builder.previousResult(first.resultId!);
+			builder.push(0, 4, 5, 3, 0);
+			const result = builder.buildEdits();
+			assert.ok('data' in result, 'a stale result must not receive a delta for a different baseline');
+			assert.deepStrictEqual(result.data, [0, 4, 5, 3, 0]);
+		} finally {
+			Date.now = now;
+		}
+	});
+
 	test('An unknown previousResultId falls back to a full result', () => {
 		const builder = new SemanticTokensBuilder();
 
