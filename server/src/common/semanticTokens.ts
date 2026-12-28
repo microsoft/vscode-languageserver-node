@@ -113,6 +113,8 @@ export class SemanticTokensDiff {
 
 export class SemanticTokensBuilder {
 
+	private static nextResultId = Date.now();
+
 	private _id!: number;
 
 	private _prevLine!: number;
@@ -130,7 +132,7 @@ export class SemanticTokensBuilder {
 	}
 
 	private initialize() {
-		this._id = Date.now();
+		this._id = SemanticTokensBuilder.nextResultId++;
 		this._prevLine = 0;
 		this._prevChar = 0;
 		this._data = [];
