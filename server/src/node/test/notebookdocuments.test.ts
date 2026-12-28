@@ -76,4 +76,60 @@ suite('Notebook documents', () => {
 		assert.strictEqual(notebooks.findNotebookDocumentForCell(CELL_2_URI), undefined);
 		assert.deepStrictEqual(notebooks.getNotebookCell(CELL_1_URI), cell1);
 	});
+
+	test('A cell is resolvable when its text document opens', async () => {
+		const notebooks = new NotebookDocuments(TextDocument);
+		notebooks.listen(server);
+		const opened: { cell: NotebookCell | undefined; notebook: string | undefined }[] = [];
+		notebooks.cellTextDocuments.onDidOpen(({ document }) => {
+			opened.push({
+				cell: notebooks.getNotebookCell(document.uri),
+				notebook: notebooks.findNotebookDocumentForCell(document.uri)?.uri
+			});
+		});
+		const changeEvent = new Promise<NotebookDocumentChangeEvent>(resolve => {
+			notebooks.onDidChange(resolve);
+		});
+
+		const cell1: NotebookCell = { kind: NotebookCellKind.Code, document: CELL_1_URI };
+		const cell2: NotebookCell = { kind: NotebookCellKind.Code, document: CELL_2_URI };
+		void client.sendNotification(DidOpenNotebookDocumentNotification.type, {
+			notebookDocument: { uri: NOTEBOOK_URI, notebookType: 'jupyter-notebook', version: 1, cells: [cell1] },
+			cellTextDocuments: [mockCellTextDocument(CELL_1_URI)]
+		});
+		void client.sendNotification(DidChangeNotebookDocumentNotification.type, {
+			notebookDocument: { uri: NOTEBOOK_URI, version: 2 },
+			change: { cells: { structure: { array: { start: 1, deleteCount: 0, cells: [cell2] }, didOpen: [mockCellTextDocument(CELL_2_URI)] } } }
+		});
+
+		const event = await changeEvent;
+		assert.deepStrictEqual(event.cells?.added, [cell2]);
+		assert.deepStrictEqual(opened, [
+			{ cell: cell1, notebook: NOTEBOOK_URI },
+			{ cell: cell2, notebook: NOTEBOOK_URI }
+		]);
+	});
+
+	test('A replaced cell with the same document reports the old cell as removed', async () => {
+		const notebooks = new NotebookDocuments(TextDocument);
+		notebooks.listen(server);
+		const changeEvent = new Promise<NotebookDocumentChangeEvent>(resolve => {
+			notebooks.onDidChange(resolve);
+		});
+
+		const oldCell: NotebookCell = { kind: NotebookCellKind.Code, document: CELL_1_URI };
+		const newCell: NotebookCell = { kind: NotebookCellKind.Markup, document: CELL_1_URI };
+		void client.sendNotification(DidOpenNotebookDocumentNotification.type, {
+			notebookDocument: { uri: NOTEBOOK_URI, notebookType: 'jupyter-notebook', version: 1, cells: [oldCell] },
+			cellTextDocuments: [mockCellTextDocument(CELL_1_URI)]
+		});
+		void client.sendNotification(DidChangeNotebookDocumentNotification.type, {
+			notebookDocument: { uri: NOTEBOOK_URI, version: 2 },
+			change: { cells: { structure: { array: { start: 0, deleteCount: 1, cells: [newCell] }, didClose: [{ uri: CELL_1_URI }] } } }
+		});
+
+		const event = await changeEvent;
+		assert.deepStrictEqual(event.cells?.removed, [oldCell]);
+		assert.deepStrictEqual(notebooks.getNotebookCell(CELL_1_URI), newCell);
+	});
 });

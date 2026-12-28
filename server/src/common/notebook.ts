@@ -237,10 +237,11 @@ export class NotebookDocuments<T extends { uri: DocumentUri }> {
 		disposables.push(this.cellTextDocuments.listen(cellTextDocumentConnection));
 		disposables.push(connection.notebooks.synchronization.onDidOpenNotebookDocument(async (params) => {
 			this.notebookDocuments.set(params.notebookDocument.uri, params.notebookDocument);
+			// Update the map first so that listeners can resolve the cell of an opened text document.
+			this.updateCellMap(params.notebookDocument);
 			for (const cellTextDocument of params.cellTextDocuments) {
 				await cellTextDocumentConnection.openTextDocument({ textDocument: cellTextDocument });
 			}
-			this.updateCellMap(params.notebookDocument);
 			this._onDidOpen.fire(params.notebookDocument);
 		}));
 		disposables.push(connection.notebooks.synchronization.onDidChangeNotebookDocument(async (params) => {
@@ -265,7 +266,15 @@ export class NotebookDocuments<T extends { uri: DocumentUri }> {
 				const changedCells = change.cells;
 				if (changedCells.structure !== undefined) {
 					const array = changedCells.structure.array;
-					notebookDocument.cells.splice(array.start, array.deleteCount, ...(array.cells !== undefined ? array.cells : []));
+					const newCells = array.cells !== undefined ? array.cells : [];
+					notebookDocument.cells.splice(array.start, array.deleteCount, ...newCells);
+					// Listeners must be able to resolve the cell of an opened text document. Keep existing
+					// entries since they are needed to report the removed cells.
+					for (const cell of newCells) {
+						if (!this.notebookCellMap.has(cell.document)) {
+							this.notebookCellMap.set(cell.document, [cell, notebookDocument]);
+						}
+					}
 					// Additional open cell text documents.
 					if (changedCells.structure.didOpen !== undefined) {
 						for (const open of changedCells.structure.didOpen) {
