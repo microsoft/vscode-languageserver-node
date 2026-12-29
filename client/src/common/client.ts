@@ -1717,7 +1717,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 				try {
 					connection.dispose();
 				} catch (error) {
-					// Disposing a connection could fail if error cases.
+					// Disposing a connection can fail in some error cases.
 				}
 			}
 		})();
