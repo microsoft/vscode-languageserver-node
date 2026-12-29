@@ -3212,6 +3212,51 @@ suite('Server tests', () => {
 		await waitForProcessExit(serverPid!, 5000);
 	}).timeout(7500);
 
+	test('A failed stop after a connection error is logged once', async () => {
+		const serverOptions: lsclient.ServerOptions = {
+			module: path.join(__dirname, './servers/nullServer.js'),
+			transport: lsclient.TransportKind.stdio,
+		};
+		const clientOptions: lsclient.LanguageClientOptions = {
+			errorHandler: {
+				error: () => ({ action: lsclient.ErrorAction.Shutdown, handled: true }),
+				closed: () => ({ action: lsclient.CloseAction.DoNotRestart, handled: true }),
+			}
+		};
+		const client = new lsclient.LanguageClient('test svr', 'Test Language Server', serverOptions, clientOptions);
+		const sandbox = sinon.createSandbox();
+		let stoppedTimeout: ReturnType<typeof setTimeout> | undefined;
+		try {
+			await client.start();
+			const errorLog = sandbox.spy(client, 'error');
+			const stopped = new Promise<void>((resolve, reject) => {
+				const listener = client.onDidChangeState(event => {
+					if (event.newState === lsclient.State.Stopped) {
+						listener.dispose();
+						resolve();
+					}
+				});
+				stoppedTimeout = setTimeout(() => reject(new Error('Timed out waiting for the client to stop')), 5000);
+			});
+
+			// What Node.js does when a write to a server that exited fails.
+			client.serverProcess!.stdin!.destroy(new Error('write EPIPE'));
+			await stopped;
+			// Let the stop() rejection reach its handlers.
+			await new Promise(resolve => setTimeout(resolve, 100));
+
+			const stopFailedLogs = errorLog.getCalls().filter(call => call.args[0] === 'Stopping server failed');
+			assert.strictEqual(stopFailedLogs.length, 1);
+		} finally {
+			clearTimeout(stoppedTimeout);
+			sandbox.restore();
+			// Only a client that is still running needs stopping.
+			if (client.needsStop()) {
+				await client.dispose().catch(() => {});
+			}
+		}
+	}).timeout(10000);
+
 	test('Server can\'t be stopped right after start', async() => {
 		const serverOptions: lsclient.ServerOptions = {
 			module: path.join(__dirname, './servers/startStopServer.js'),
