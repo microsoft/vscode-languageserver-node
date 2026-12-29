@@ -1954,9 +1954,8 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 		const handlerResult: ErrorHandlerResult = await this._clientOptions.errorHandler!.error(error, message, count);
 		if (handlerResult.action === ErrorAction.Shutdown) {
 			this.error(handlerResult.message ?? `Client ${this._name}: connection to server is erroring.\n${error.message}\nShutting down server.`, undefined, handlerResult.handled === true ? false : 'force');
-			this.stop().catch((error) => {
-				this.error(`Stopping server failed`, error, false);
-			});
+			// shutdown() already logs a stop that failed or timed out.
+			this.stop().catch(() => {});
 		} else {
 			this.error(handlerResult.message ??
 				`Client ${this._name}: connection to server is erroring.\n${error.message}`, undefined, handlerResult.handled === true ? false : 'force');
