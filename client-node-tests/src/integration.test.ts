@@ -3250,6 +3250,10 @@ suite('Server tests', () => {
 		} finally {
 			clearTimeout(stoppedTimeout);
 			sandbox.restore();
+			// Only a client that is still running needs stopping.
+			if (client.needsStop()) {
+				await client.dispose().catch(() => {});
+			}
 		}
 	}).timeout(10000);
 
