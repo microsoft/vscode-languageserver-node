@@ -1712,6 +1712,13 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 				this._onStop = undefined;
 				this._connection = undefined;
 				this._ignoredRegistrations.clear();
+				// Dispose the connection even if the shutdown failed or timed out, since its close is
+				// ignored once the client is stopped, so that its pending requests are rejected.
+				try {
+					connection.dispose();
+				} catch (error) {
+					// Disposing a connection could fail if error cases.
+				}
 			}
 		})();
 	}

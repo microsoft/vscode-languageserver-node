@@ -5,6 +5,7 @@
 'use strict';
 
 import * as assert from 'assert';
+import * as cp from 'child_process';
 import * as path from 'path';
 import * as sinon from 'sinon';
 import * as vscode from 'vscode';
@@ -3195,7 +3196,7 @@ suite('Server tests', () => {
 		}
 	});
 
-	test('Stop fails if server shutdown request times out', async () => {
+	test('Stop fails and rejects pending requests if server shutdown request times out', async () => {
 		const serverOptions: lsclient.ServerOptions = {
 			module: path.join(__dirname, './servers/timeoutOnShutdownServer.js'),
 			transport: lsclient.TransportKind.ipc,
@@ -3205,12 +3206,60 @@ suite('Server tests', () => {
 		await client.start();
 		const serverPid = client.serverProcess?.pid;
 		assert.strictEqual(typeof serverPid, 'number');
+		// The server never responds to this request.
+		const received = new Promise<void>(resolve => client.onNotification('test/pendingReceived', resolve));
+		const pending = assert.rejects(client.sendRequest('test/pending'), /Pending response rejected since connection got disposed/);
+		await received;
 
 		await assert.rejects(async () => {
 			await client.stop(100);
 		}, /Stopping the server timed out/);
+		await pending;
 		await waitForProcessExit(serverPid!, 5000);
 	}).timeout(7500);
+	test('Pending requests are rejected if server shutdown request fails', async () => {
+		const serverOptions: lsclient.ServerOptions = {
+			module: path.join(__dirname, './servers/failShutdownServer.js'),
+			transport: lsclient.TransportKind.ipc,
+		};
+		const clientOptions: lsclient.LanguageClientOptions = {};
+		const client = new lsclient.LanguageClient('test svr', 'Test Language Server', serverOptions, clientOptions);
+		await client.start();
+		// The server never responds to this request.
+		const received = new Promise<void>(resolve => client.onNotification('test/pendingReceived', resolve));
+		const pending = assert.rejects(client.sendRequest('test/pending'), /Pending response rejected since connection got disposed/);
+		await received;
+		await assert.rejects(async () => {
+			await client.stop();
+		}, /shutdown failed/);
+		await pending;
+	});
+	test('Stop keeps the shutdown error if disposing the connection throws', async () => {
+		// The tests run inside Electron, so process.execPath must be told to behave like node.
+		const serverProcess = cp.spawn(process.execPath, [path.join(__dirname, './servers/failShutdownServer.js'), '--stdio'], {
+			env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+		});
+		class ThrowingDisposeWriter extends lsclient.StreamMessageWriter {
+			public dispose(): void {
+				super.dispose();
+				throw new Error('dispose failed');
+			}
+		}
+		const serverOptions: lsclient.ServerOptions = async () => {
+			return { reader: new lsclient.StreamMessageReader(serverProcess.stdout), writer: new ThrowingDisposeWriter(serverProcess.stdin) };
+		};
+		const clientOptions: lsclient.LanguageClientOptions = {};
+		const client = new lsclient.LanguageClient('test svr', 'Test Language Server', serverOptions, clientOptions);
+		try {
+			await client.start();
+			await assert.rejects(async () => {
+				await client.stop();
+			}, /shutdown failed/);
+			assert.strictEqual(client.state, lsclient.State.Stopped);
+		} finally {
+			serverProcess.kill();
+		}
+	});
 
 	test('Server can\'t be stopped right after start', async() => {
 		const serverOptions: lsclient.ServerOptions = {
