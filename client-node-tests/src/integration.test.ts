@@ -5,6 +5,8 @@
 'use strict';
 
 import * as assert from 'assert';
+import { spawn } from 'child_process';
+import { once } from 'events';
 import * as path from 'path';
 import * as sinon from 'sinon';
 import * as vscode from 'vscode';
@@ -3310,6 +3312,36 @@ suite('Server tests', () => {
 		await client.stop();
 		assert.strictEqual(states.length, 1, 'After stop');
 		assert.strictEqual(states[0], lsclient.State.Stopped);
+	});
+
+	test('A process that reuses an exited server\'s PID is not terminated', async () => {
+		const server = spawn(process.execPath, ['-e', ''], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+		await once(server, 'close');
+
+		// Simulate the operating system reusing the server's process id.
+		const unrelated = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+		const exited = once(unrelated, 'exit');
+		try {
+			Object.defineProperty(server, 'pid', { value: unrelated.pid });
+
+			const scheduled: (() => void)[] = [];
+			const setTimeoutStub = sinon.stub(global, 'setTimeout').callsFake(((callback: () => void) => {
+				scheduled.push(callback);
+			}) as any);
+			try {
+				(lsclient.LanguageClient.prototype as any).checkProcessDied.call(undefined, server);
+			} finally {
+				setTimeoutStub.restore();
+			}
+			assert.strictEqual(scheduled.length, 1, 'The process check is scheduled');
+			scheduled[0]();
+		} finally {
+			unrelated.kill('SIGTERM');
+		}
+
+		const [code, signal] = await exited;
+		assert.strictEqual(code, null);
+		assert.strictEqual(signal, 'SIGTERM');
 	});
 });
 
