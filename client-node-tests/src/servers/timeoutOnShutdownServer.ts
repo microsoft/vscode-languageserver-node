@@ -9,6 +9,10 @@ const connection: Connection = createConnection();
 connection.onInitialize((_params: InitializeParams): any => {
 	return { capabilities: {} };
 });
+connection.onRequest('test/pending', () => {
+	void connection.sendNotification('test/pendingReceived');
+	return new Promise(() => {});
+});
 connection.onShutdown(async () => {
 	return new Promise((resolve) => {
 		setTimeout(resolve, 200000);
