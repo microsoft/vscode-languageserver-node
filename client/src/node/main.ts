@@ -269,7 +269,7 @@ export class LanguageClient extends BaseLanguageClient {
 		setTimeout(() => {
 			// Test if the process is still alive. Throws an exception if not
 			try {
-				if (childProcess.pid !== undefined) {
+				if (childProcess.pid !== undefined && childProcess.exitCode === null && childProcess.signalCode === null) {
 					process.kill(childProcess.pid, <any>0);
 					terminate(childProcess as (ChildProcess & { pid: number }));
 				}
