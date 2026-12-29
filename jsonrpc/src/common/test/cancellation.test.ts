@@ -4,7 +4,7 @@
  * ------------------------------------------------------------------------------------------ */
 
 import * as assert from 'assert';
-import { CancellationToken, CancellationTokenSource } from '../api';
+import { CancellationToken, CancellationTokenSource, Disposable } from '../api';
 
 suite('CancellationTokenSource', () => {
 	test('cancelling before reading the token is idempotent', () => {
@@ -36,6 +36,24 @@ suite('CancellationTokenSource', () => {
 		assert.strictEqual(token.isCancellationRequested, true);
 		assert.strictEqual(notifications, 1);
 		listener.dispose();
+		source.dispose();
+	});
+
+	test('disposing a listener through the disposables array after cancellation prevents notification', async () => {
+		const source = new CancellationTokenSource();
+		const token = source.token;
+		source.cancel();
+
+		const disposables: Disposable[] = [];
+		let notifications = 0;
+		const listener = token.onCancellationRequested(() => notifications++, undefined, disposables);
+		for (const disposable of disposables) {
+			disposable.dispose();
+		}
+
+		await new Promise<void>(resolve => token.onCancellationRequested(() => resolve()));
+		assert.strictEqual(notifications, 0);
+		assert.strictEqual(disposables[0], listener);
 		source.dispose();
 	});
 
