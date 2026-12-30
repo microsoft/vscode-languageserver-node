@@ -79,7 +79,7 @@ export class ProgressPart {
 	}
 
 	private report(params: WorkDoneProgressReport | WorkDoneProgressBegin): void {
-		if (this._infinite && Is.string(params.message)) {
+		if ((this._infinite || !Is.number(params.percentage)) && Is.string(params.message)) {
 			this._progress !== undefined && this._progress.report({ message: params.message });
 		} else if (Is.number(params.percentage)) {
 			const percentage =  Math.max(0, Math.min(params.percentage, 100));

@@ -874,6 +874,39 @@ suite('Client integration', () => {
 		assert.deepStrictEqual(percentages, [0, 50, undefined]);
 	});
 
+	test('Progress shows a message reported without a percentage', async () => {
+		const progressToken = 'TEST-PROGRESS-MESSAGE';
+		const reports: { message?: string; increment?: number }[] = [];
+		const withProgress = sinon.stub(vscode.window, 'withProgress').callsFake((_options, task) => {
+			return task({ report: (value) => reports.push(value) }, tokenSource.token);
+		});
+
+		try {
+			await new Promise<void>((resolve) => {
+				middleware.handleWorkDoneProgress = (token: lsclient.ProgressToken, params, next) => {
+					next(token, params);
+					if (token === progressToken && params.kind === 'end') {
+						resolve();
+					}
+				};
+				void client.sendRequest(
+					new lsclient.ProtocolRequestType<any, null, never, any, any>('testing/sendMessageProgress'),
+					{},
+					tokenSource.token,
+				);
+			});
+		} finally {
+			middleware.handleWorkDoneProgress = undefined;
+			withProgress.restore();
+		}
+
+		assert.deepStrictEqual(reports, [
+			{ message: undefined, increment: 0 },
+			{ message: 'First file' },
+			{ message: 'Second file', increment: 50 }
+		]);
+	});
+
 	test('Document Formatting', async () => {
 		const provider = client.getFeature(lsclient.DocumentFormattingRequest.method).getProvider(document);
 		isDefined(provider);

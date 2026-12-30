@@ -577,6 +577,19 @@ connection.onRequest(
 	},
 );
 
+connection.onRequest(
+	new ProtocolRequestType<null, null, never, any, any>('testing/sendMessageProgress'),
+	async (_, __) => {
+		const progressToken3 = 'TEST-PROGRESS-MESSAGE';
+		await connection.sendRequest(WorkDoneProgressCreateRequest.type, { token: progressToken3 });
+		const progress = connection.window.attachWorkDoneProgress(progressToken3);
+		progress.begin('Test Progress', 0);
+		progress.report('First file');
+		progress.report(50, 'Second file');
+		progress.done();
+	},
+);
+
 connection.onWorkspaceSymbol(() => {
 	return [
 		{ name: 'name', kind: SymbolKind.Array, location: { uri: 'file:///abc.txt' }}
