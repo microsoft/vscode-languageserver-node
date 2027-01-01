@@ -395,8 +395,8 @@ class BulkRegistrationImpl {
  */
 export interface BulkUnregistration extends Disposable {
 	/**
-	 * Disposes a single registration. It will be removed from the
-	 * `BulkUnregistration`.
+	 * Disposes all registrations of a single method. They will be removed
+	 * from the `BulkUnregistration`.
 	 */
 	disposeSingle(arg: string | MessageSignature): boolean;
 }
@@ -409,12 +409,11 @@ export namespace BulkUnregistration {
 
 class BulkUnregistrationImpl implements BulkUnregistration {
 
-	private _unregistrations: Map<string, Unregistration> = new Map<string, Unregistration>();
+	// A method can be registered more than once, e.g. with different document selectors.
+	private _unregistrations: Set<Unregistration>;
 
 	constructor(private _connection: Connection | undefined, unregistrations: Unregistration[]) {
-		unregistrations.forEach(unregistration => {
-			this._unregistrations.set(unregistration.method, unregistration);
-		});
+		this._unregistrations = new Set(unregistrations);
 	}
 
 	public get isAttached(): boolean {
@@ -426,18 +425,17 @@ class BulkUnregistrationImpl implements BulkUnregistration {
 	}
 
 	public add(unregistration: Unregistration): void {
-		this._unregistrations.set(unregistration.method, unregistration);
+		this._unregistrations.add(unregistration);
 	}
 
 	public dispose(): any {
-		const unregistrations: Unregistration[] = [];
-		for (const unregistration of this._unregistrations.values()) {
-			unregistrations.push(unregistration);
-		}
+		const unregistrations = Array.from(this._unregistrations);
 		const params: UnregistrationParams = {
 			unregisterations: unregistrations
 		};
-		this._connection!.sendRequest(UnregistrationRequest.type, params).catch(() => {
+		this._connection!.sendRequest(UnregistrationRequest.type, params).then(() => {
+			this.remove(unregistrations);
+		}, () => {
 			this._connection!.console.info(`Bulk unregistration failed.`);
 		});
 	}
@@ -445,20 +443,24 @@ class BulkUnregistrationImpl implements BulkUnregistration {
 	public disposeSingle(arg: string | MessageSignature): boolean {
 		const method = Is.string(arg) ? arg : arg.method;
 
-		const unregistration = this._unregistrations.get(method);
-		if (!unregistration) {
+		const unregistrations = Array.from(this._unregistrations).filter(unregistration => unregistration.method === method);
+		if (unregistrations.length === 0) {
 			return false;
 		}
 
 		const params: UnregistrationParams = {
-			unregisterations: [unregistration]
+			unregisterations: unregistrations
 		};
 		this._connection!.sendRequest(UnregistrationRequest.type, params).then(() => {
-			this._unregistrations.delete(method);
+			this.remove(unregistrations);
 		}, (_error) => {
-			this._connection!.console.info(`Un-registering request handler for ${unregistration.id} failed.`);
+			this._connection!.console.info(`Un-registering request handler for ${unregistrations.map(unregistration => unregistration.id).join(', ')} failed.`);
 		});
 		return true;
+	}
+
+	private remove(unregistrations: Unregistration[]): void {
+		unregistrations.forEach(unregistration => this._unregistrations.delete(unregistration));
 	}
 }
 
