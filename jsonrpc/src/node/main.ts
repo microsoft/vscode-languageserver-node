@@ -60,7 +60,6 @@ export class IPCMessageWriter extends AbstractMessageWriter implements MessageWr
 			if (typeof this.process.send === 'function') {
 				(this.process.send as Function)(msg, undefined, undefined, (error: any) => {
 					if (error) {
-						this.errorCount++;
 						this.handleError(error, msg);
 					} else {
 						this.errorCount = 0;
