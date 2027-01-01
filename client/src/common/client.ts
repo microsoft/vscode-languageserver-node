@@ -375,6 +375,13 @@ export type LanguageClientOptions = {
 	initializationFailedHandler?: InitializationFailedHandler;
 	progressOnInitialization?: boolean;
 	errorHandler?: ErrorHandler;
+	/**
+	 * If set to true, a failure to restart the server after the connection got
+	 * closed is only logged to the client's output channel and no error message
+	 * is presented to the user. Useful if the extension reconnects on its own.
+	 * Defaults to false.
+	 */
+	suppressRestartFailureNotifications?: boolean;
 	middleware?: Middleware;
 	uriConverters?: {
 		code2Protocol: c2p.URIConverter;
@@ -418,6 +425,7 @@ type ResolvedClientOptions = {
 	initializationFailedHandler?: InitializationFailedHandler;
 	progressOnInitialization: boolean;
 	errorHandler: ErrorHandler;
+	suppressRestartFailureNotifications: boolean;
 	middleware: Middleware;
 	uriConverters?: {
 		code2Protocol: c2p.URIConverter;
@@ -667,6 +675,8 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 	private readonly _progressDisposables: Map<string | number,  Disposable>;
 
 	private _initializeResult: InitializeResult | undefined;
+	// True while a restart runs whose failure must not be presented to the user.
+	private _silentRestart: boolean = false;
 	private _outputChannel: LogOutputChannel | undefined;
 	private _disposeOutputChannel: boolean;
 	private _traceOutputChannel: LogOutputChannel | undefined;
@@ -729,6 +739,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			initializationFailedHandler: clientOptions.initializationFailedHandler,
 			progressOnInitialization: !!clientOptions.progressOnInitialization,
 			errorHandler: clientOptions.errorHandler ?? this.createDefaultErrorHandler(clientOptions.connectionOptions?.maxRestartCount),
+			suppressRestartFailureNotifications: clientOptions.suppressRestartFailureNotifications === true,
 			middleware: clientOptions.middleware ?? {},
 			uriConverters: clientOptions.uriConverters,
 			workspaceFolder: clientOptions.workspaceFolder,
@@ -1436,7 +1447,7 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			if (this._onStart === promise) {
 				this.$state = ClientState.StartFailed;
 			}
-			this.error(`${this._name} client: couldn't create connection to server.`, error, 'force');
+			this.error(`${this._name} client: couldn't create connection to server.`, error, this._silentRestart ? false : 'force');
 			reject(error);
 		}
 		return promise;
@@ -1606,10 +1617,10 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 					return this.initialize(connection);
 				}
 			} else {
-				if (error && error.message) {
+				if (error && error.message && !this._silentRestart) {
 					void Window.showErrorMessage(error.message);
 				}
-				this.error('Server initialization failed.', error);
+				this.error('Server initialization failed.', error, !this._silentRestart);
 			}
 			this.stopAfterFailedInitialize();
 			throw error;
@@ -1946,7 +1957,11 @@ export abstract class BaseLanguageClient implements FeatureClient<Middleware, La
 			this.$state = ClientState.Initial;
 			this._onStop = Promise.resolve();
 			this._onStart = undefined;
-			this.start().catch((error) => this.error(`Restarting server failed`, error, 'force'));
+			const silent = this._clientOptions.suppressRestartFailureNotifications;
+			this._silentRestart = silent;
+			this.start()
+				.catch((error) => this.error(`Restarting server failed`, error, silent ? false : 'force'))
+				.finally(() => this._silentRestart = false);
 		}
 	}
 
