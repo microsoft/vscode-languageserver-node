@@ -1488,6 +1488,32 @@ suite('Connection', () => {
 		assert.ok(writerClosed, 'IPCMessageWriter did not fire onClose');
 	});
 
+	test('IPCMessageWriter counts each send error once and resets after success', async () => {
+		const proc = new EventEmitter() as NodeJS.Process;
+		const writer = new hostConnection.IPCMessageWriter(proc);
+		const counts: (number | undefined)[] = [];
+		writer.onError(([, , count]) => counts.push(count));
+
+		const failure = new Error('send failed');
+		const outcomes = [failure, failure, null, failure];
+		let index = 0;
+		proc.send = (_message, _handle, _options, callback) => {
+			const error = outcomes[index++];
+			callback?.(error);
+			return error === null;
+		};
+
+		const message: hostConnection.NotificationMessage = { jsonrpc: '2.0', method: 'test/send' };
+		try {
+			for (let i = 0; i < outcomes.length; i++) {
+				await writer.write(message);
+			}
+			assert.deepStrictEqual(counts, [1, 2, 1]);
+		} finally {
+			writer.dispose();
+		}
+	});
+
 	test('Parallelism - unlimited', async () => {
 		const requestOne = new hostConnection.RequestType0<void, void>('test/parallelism_one');
 		const requestTwo = new hostConnection.RequestType0<void, void>('test/parallelism_two');
