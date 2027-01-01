@@ -5,6 +5,7 @@
 'use strict';
 
 import * as assert from 'assert';
+import * as cp from 'child_process';
 import * as path from 'path';
 import * as sinon from 'sinon';
 import * as vscode from 'vscode';
@@ -3751,6 +3752,54 @@ suite('Asynchronous initialize params', () => {
 			await delay(100);
 			await client.dispose();
 		}
+	}).timeout(10000);
+	// Starts the server once. Every restart fails since the server can't be reached anymore.
+	async function failRestart(clientOptions: lsclient.LanguageClientOptions, verify: (showErrorMessage: sinon.SinonStub) => void): Promise<void> {
+		let calls = 0;
+		let serverProcess: cp.ChildProcess | undefined;
+		const serverOptions: lsclient.ServerOptions = () => {
+			if (calls++ > 0) {
+				return Promise.reject(new Error('Server is not reachable.'));
+			}
+			serverProcess = cp.fork(serverModule, ['--stdio'], { silent: true });
+			return Promise.resolve(serverProcess);
+		};
+		const client = new lsclient.LanguageClient('initialize-params', 'Initialize params', serverOptions, {
+			...clientOptions,
+			errorHandler: {
+				error: () => ({ action: lsclient.ErrorAction.Continue }),
+				closed: () => ({ action: lsclient.CloseAction.Restart, handled: true }),
+			}
+		});
+		const showErrorMessage = sinon.stub(vscode.window, 'showErrorMessage').resolves(undefined);
+		try {
+			await client.start();
+			const failed = new Promise<void>(resolve => {
+				const listener = client.onDidChangeState(event => {
+					if (event.newState === lsclient.State.StartFailed) {
+						listener.dispose();
+						resolve();
+					}
+				});
+			});
+			serverProcess!.kill();
+			await failed;
+			await delay(100);
+			assert.strictEqual(calls, 2);
+			verify(showErrorMessage);
+		} finally {
+			showErrorMessage.restore();
+			// A client whose restart failed cannot be stopped, so dispose rejects.
+			await client.dispose().catch(() => undefined);
+		}
+	}
+
+	test('A failed restart is presented to the user by default', async () => {
+		await failRestart({}, showErrorMessage => assert.strictEqual(showErrorMessage.called, true));
+	}).timeout(10000);
+
+	test('A failed restart is only logged if restart failure notifications are suppressed', async () => {
+		await failRestart({ suppressRestartFailureNotifications: true }, showErrorMessage => assert.strictEqual(showErrorMessage.called, false));
 	}).timeout(10000);
 });
 
