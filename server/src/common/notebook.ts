@@ -73,6 +73,9 @@ export type NotebookDocumentChangeEvent = {
 
 	/**
 	 * The cell changes if any.
+	 *
+	 * Note: if cells only got moved then `added`, `removed` and `changed`
+	 * are empty. The new order is available via `notebookDocument.cells`.
 	 */
 	cells?: {
 		/**
@@ -324,7 +327,7 @@ export class NotebookDocuments<T extends { uri: DocumentUri }> {
 			for (const change of text) {
 				textContent.push(this.getNotebookCell(change)!);
 			}
-			if (added.length > 0 || removed.length > 0 || data.length > 0 || textContent.length > 0) {
+			if (change.cells?.structure !== undefined || added.length > 0 || removed.length > 0 || data.length > 0 || textContent.length > 0) {
 				changeEvent.cells = { added, removed, changed: { data, textContent } };
 			}
 			if (changeEvent.metadata !== undefined || changeEvent.cells !== undefined) {
