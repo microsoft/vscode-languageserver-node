@@ -16,6 +16,7 @@ import {
 	TextDocumentItem,
 	DidOpenNotebookDocumentNotification,
 	DidChangeNotebookDocumentNotification,
+	DidSaveNotebookDocumentNotification,
 } from '../main';
 import type { NotebookDocumentChangeEvent } from '../../common/notebook';
 
@@ -75,5 +76,32 @@ suite('Notebook documents', () => {
 		assert.strictEqual(notebooks.getNotebookCell(CELL_2_URI), undefined);
 		assert.strictEqual(notebooks.findNotebookDocumentForCell(CELL_2_URI), undefined);
 		assert.deepStrictEqual(notebooks.getNotebookCell(CELL_1_URI), cell1);
+	});
+
+	test('Moving a cell fires a change event', async () => {
+		const notebooks = new NotebookDocuments(TextDocument);
+		notebooks.listen(server);
+		const events: NotebookDocumentChangeEvent[] = [];
+		notebooks.onDidChange(event => events.push(event));
+		const saved = new Promise<void>(resolve => {
+			notebooks.onDidSave(() => resolve());
+		});
+
+		const cell1: NotebookCell = { kind: NotebookCellKind.Code, document: CELL_1_URI };
+		const cell2: NotebookCell = { kind: NotebookCellKind.Code, document: CELL_2_URI };
+		void client.sendNotification(DidOpenNotebookDocumentNotification.type, {
+			notebookDocument: { uri: NOTEBOOK_URI, notebookType: 'jupyter-notebook', version: 1, cells: [cell1, cell2] },
+			cellTextDocuments: [mockCellTextDocument(CELL_1_URI), mockCellTextDocument(CELL_2_URI)]
+		});
+		void client.sendNotification(DidChangeNotebookDocumentNotification.type, {
+			notebookDocument: { uri: NOTEBOOK_URI, version: 2 },
+			change: { cells: { structure: { array: { start: 0, deleteCount: 2, cells: [cell2, cell1] }, didOpen: [], didClose: [] } } }
+		});
+		void client.sendNotification(DidSaveNotebookDocumentNotification.type, { notebookDocument: { uri: NOTEBOOK_URI } });
+
+		await saved;
+		assert.strictEqual(events.length, 1);
+		assert.deepStrictEqual(events[0].notebookDocument.cells, [cell2, cell1]);
+		assert.deepStrictEqual(events[0].cells, { added: [], removed: [], changed: { data: [], textContent: [] } });
 	});
 });
