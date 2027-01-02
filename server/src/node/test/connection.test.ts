@@ -10,7 +10,7 @@ import { Duplex } from 'stream';
 import {
 	InitializeParams, InitializeRequest, InitializeResult, createConnection, DidChangeConfigurationNotification,
 	DidChangeConfigurationParams, Connection, DeclarationRequest, DeclarationParams, ProgressToken, WorkDoneProgress,
-	LocationLink, WorkDoneProgressReporter, NotificationType0, NotificationType
+	LocationLink, WorkDoneProgressReporter, NotificationType0, NotificationType, RequestType, RequestType0
 } from '../main';
 
 class TestStream extends Duplex {
@@ -75,6 +75,24 @@ suite('Connection Tests', () => {
 		};
 		await clientConnection.sendRequest(InitializeRequest.type, init);
 		assert.ok(paramsCorrect, 'Parameters are transferred correctly');
+	});
+
+	test('Ensure an undefined cancellation token is not sent as a parameter', async () => {
+		const received: any[][] = [];
+		const capture = (...args: any[]) => {
+			// The last argument is the cancellation token of the handler.
+			received.push(args.slice(0, -1));
+			return null;
+		};
+		serverConnection.onRequest('test/request', capture);
+		serverConnection.onRequest('test/request0', capture);
+
+		const params = { value: 1 };
+		await clientConnection.sendRequest(new RequestType<object, null, void>('test/request'), params, undefined);
+		await clientConnection.sendRequest('test/request', params, undefined);
+		await clientConnection.sendRequest(new RequestType0<null, void>('test/request0'), undefined);
+		await clientConnection.sendRequest('test/request0', undefined);
+		assert.deepStrictEqual(received, [[params], [params], [], []]);
 	});
 
 	test('Ensure notification parameter passing', (done) => {

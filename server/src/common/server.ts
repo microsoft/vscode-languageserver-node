@@ -1506,7 +1506,14 @@ export function createConnection<PConsole = _, PTracer = _, PTelemetry = _, PCli
 	const protocolConnection: _Connection<PConsole, PTracer, PTelemetry, PClient, PWindow, PWorkspace, PLanguages, PNotebooks> & ConnectionState = {
 		listen: (): void => connection.listen(),
 
-		sendRequest: <R>(type: string | MessageSignature, ...params: any[]): Promise<R> => connection.sendRequest(Is.string(type) ? type : type.method, ...params),
+		sendRequest: <R>(type: string | MessageSignature, ...params: any[]): Promise<R> => {
+			// The request is sent by method name, so the connection can't tell an undefined
+			// token from a parameter and would send it as an additional positional one.
+			if (params.length > (Is.string(type) ? 0 : type.numberOfParams) && params[params.length - 1] === undefined) {
+				params.pop();
+			}
+			return connection.sendRequest(Is.string(type) ? type : type.method, ...params);
+		},
 		onRequest: <R, E>(type: string | MessageSignature | StarRequestHandler, handler?: GenericRequestHandler<R, E>): Disposable => (connection as any).onRequest(type, handler),
 
 		sendNotification: (type: string | MessageSignature, ...params: [any?]): Promise<void> => connection.sendNotification(Is.string(type) ? type : type.method, ...params),
