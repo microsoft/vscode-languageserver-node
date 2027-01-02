@@ -91,7 +91,8 @@ suite('Connection Tests', () => {
 		await clientConnection.sendRequest(new RequestType<object, null, void>('test/request'), params, undefined);
 		await clientConnection.sendRequest('test/request', params, undefined);
 		await clientConnection.sendRequest(new RequestType0<null, void>('test/request0'), undefined);
-		assert.deepStrictEqual(received, [[params], [params], []]);
+		await clientConnection.sendRequest('test/request0', undefined);
+		assert.deepStrictEqual(received, [[params], [params], [], []]);
 	});
 
 	test('Ensure notification parameter passing', (done) => {

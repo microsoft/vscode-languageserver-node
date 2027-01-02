@@ -1509,8 +1509,7 @@ export function createConnection<PConsole = _, PTracer = _, PTelemetry = _, PCli
 		sendRequest: <R>(type: string | MessageSignature, ...params: any[]): Promise<R> => {
 			// The request is sent by method name, so the connection can't tell an undefined
 			// token from a parameter and would send it as an additional positional one.
-			const tokenIndex = Is.string(type) ? 1 : type.numberOfParams;
-			if (params.length === tokenIndex + 1 && params[tokenIndex] === undefined) {
+			if (params.length > (Is.string(type) ? 0 : type.numberOfParams) && params[params.length - 1] === undefined) {
 				params.pop();
 			}
 			return connection.sendRequest(Is.string(type) ? type : type.method, ...params);
